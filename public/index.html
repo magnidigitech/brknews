@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Guntur E-Paper Monitor — Sri Bhashyam Ramakrishna, MP</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <h1>Guntur E-Paper Monitor</h1>
+        <p class="subtitle">Rajya Sabha MP Sri Bhashyam Ramakrishna</p>
+      </div>
+
+      <form id="controls-form" class="controls-bar" aria-label="Issue date and scan controls">
+        <div class="control-field">
+          <label for="issue-date" class="visually-hidden">Issue date</label>
+          <input type="date" id="issue-date" name="date" required aria-label="Issue date">
+        </div>
+        <button type="submit" id="load-date-btn" class="btn btn-masthead-secondary">Load issue</button>
+        <button type="button" id="scan-now-btn" class="btn btn-masthead-primary">Scan now</button>
+      </form>
+    </div>
+  </header>
+
+  <nav class="subnav" aria-label="Dashboard sections">
+    <div class="container">
+      <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Monitor views">
+        <button type="button" role="tab" id="tab-today" aria-selected="true" focusgroupstart data-panel="panel-today">
+          Mentions <span class="badge" id="badge-today">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-review" aria-selected="false" data-panel="panel-review">
+          Needs Review <span class="badge badge-warn" id="badge-review">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-history" aria-selected="false" data-panel="panel-history">
+          History <span class="badge" id="badge-history">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-status" aria-selected="false" data-panel="panel-status">
+          Scan Status &amp; Upload
+        </button>
+        <button type="button" role="tab" id="tab-publications" aria-selected="false" data-panel="panel-publications">
+          Publications
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container main-content">
+    <div id="live-status" class="status-banner" role="status" aria-live="polite" hidden></div>
+
+    <div class="tabs-shell">
+      <section role="tabpanel" id="panel-today" aria-labelledby="tab-today" tabindex="0" class="tab-panel">
+        <div class="coverage-header">
+          <div>
+            <h2 class="coverage-title">Press coverage</h2>
+            <p id="coverage-date-label" class="coverage-date"></p>
+          </div>
+          <section id="scan-progress-panel" class="progress-panel" aria-label="Scan status" hidden>
+            <div id="progress-running-view">
+              <div class="progress-head">
+                <div class="progress-title-row">
+                  <span id="progress-spinner" class="spinner" aria-hidden="true" hidden></span>
+                  <strong id="progress-headline" role="status" aria-live="polite">Finding pages for today’s editions…</strong>
+                </div>
+                <div class="progress-meta">
+                  <span id="progress-elapsed" class="progress-elapsed"></span>
+                  <span id="progress-counts" class="progress-counts"></span>
+                </div>
+              </div>
+              <progress id="scan-progress-bar" aria-labelledby="progress-headline"></progress>
+              <ul id="progress-publishers" class="progress-publishers"></ul>
+            </div>
+
+            <div id="progress-collapsed-view" class="progress-collapsed" hidden>
+              <div class="progress-collapsed-row">
+                <span id="progress-collapsed-summary" class="progress-collapsed-summary" role="status" aria-live="polite"></span>
+                <details id="progress-details-disclosure" class="progress-details">
+                  <summary>Scan details</summary>
+                  <ul id="progress-details-list" class="progress-publishers"></ul>
+                </details>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div id="today-empty-state"></div>
+        <div id="today-mentions-list" class="cards-grid"></div>
+      </section>
+
+      <section role="tabpanel" id="panel-review" aria-labelledby="tab-review" hidden class="tab-panel">
+        <p class="panel-intro">Partial matches (e.g., “ఎంపీ రామకృష్ణ”) and uncertain OCR reads are queued here for verification.</p>
+        <div id="review-list" class="cards-grid"></div>
+      </section>
+
+      <section role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden class="tab-panel">
+        <div class="history-filters" aria-label="Filter history">
+          <div class="history-filter-field">
+            <label for="history-from-date">From</label>
+            <input type="date" id="history-from-date">
+          </div>
+          <div class="history-filter-field">
+            <label for="history-to-date">To</label>
+            <input type="date" id="history-to-date">
+          </div>
+          <div class="history-filter-field">
+            <label for="history-paper-filter">Paper</label>
+            <select id="history-paper-filter">
+              <option value="">All papers</option>
+            </select>
+          </div>
+          <button type="button" id="history-filter-clear" class="btn btn-secondary btn-sm">Clear</button>
+          <span id="history-filter-count" class="history-filter-count"></span>
+        </div>
+        <div tabindex="0" role="region" aria-labelledby="history-caption" class="table-wrapper">
+          <table id="history-table">
+            <caption id="history-caption">Confirmed mentions across all scanned Guntur e-paper issues</caption>
+            <thead>
+              <tr>
+                <th>Issue Date</th>
+                <th>Newspaper &amp; Edition</th>
+                <th>Headline &amp; Excerpt</th>
+                <th>Clipping &amp; Sources</th>
+              </tr>
+            </thead>
+            <tbody id="history-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section role="tabpanel" id="panel-status" aria-labelledby="tab-status" hidden class="tab-panel">
+        <div class="status-grid">
+          <div>
+            <h2 class="section-heading">Publisher Scan Status</h2>
+            <div id="source-status-list" class="source-cards"></div>
+
+            <h2 class="section-heading" style="margin-block-start: 2rem;">Recent Scan Runs</h2>
+            <div id="recent-scans-list" class="recent-scans"></div>
+
+            <h2 class="section-heading" style="margin-block-start: 2rem;">Daily Digest</h2>
+            <div id="digest-box" class="empty-box">
+              <pre id="digest-markdown" style="white-space:pre-wrap; margin:0 0 0.75rem; font-family:inherit; font-size:0.88rem;"></pre>
+              <button type="button" id="copy-digest-btn" class="btn btn-secondary btn-sm">Copy digest</button>
+            </div>
+          </div>
+
+          <aside class="upload-panel">
+            <h2 class="section-heading">Manual PDF / Image Upload</h2>
+            <p class="panel-intro">Upload an e-paper page image (JPG, PNG, WEBP) or PDF for issues the automated job cannot access.</p>
+            <form id="upload-form" method="POST" action="/api/upload" enctype="multipart/form-data">
+              <div class="form-field">
+                <label for="upload-file">PDF or page image <span aria-hidden="true">*</span></label>
+                <input type="file" id="upload-file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp" required>
+              </div>
+              <div class="form-field">
+                <label for="upload-publisher">Newspaper</label>
+                <select id="upload-publisher" name="publisher">
+                  <option value="Sakshi">Sakshi</option>
+                  <option value="Eenadu">Eenadu</option>
+                  <option value="ABN Andhra Jyothy">ABN Andhra Jyothy</option>
+                  <option value="Manual Upload">Other / Manual Upload</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="upload-edition">Edition</label>
+                <input type="text" id="upload-edition" name="edition" value="Guntur" required>
+              </div>
+              <div class="form-field">
+                <label for="upload-date">Issue date</label>
+                <input type="date" id="upload-date" name="issueDate" required>
+              </div>
+              <div class="form-field">
+                <label for="upload-page-label">Printed page label</label>
+                <input type="text" id="upload-page-label" name="pageLabel" placeholder="e.g., 04: Page">
+              </div>
+              <div class="form-field">
+                <label for="upload-page-url">Original page URL (optional)</label>
+                <input type="url" id="upload-page-url" name="pageUrl" placeholder="https://epaper.sakshi.com/...">
+              </div>
+              <button type="submit" id="upload-submit-btn" class="btn btn-primary btn-full">Scan Uploaded File</button>
+              <div id="upload-result" role="status" aria-live="polite" class="upload-result"></div>
+            </form>
+          </aside>
+        </div>
+      </section>
+      <section role="tabpanel" id="panel-publications" aria-labelledby="tab-publications" hidden class="tab-panel">
+        <div class="pub-header">
+          <div>
+            <h2 class="section-heading" style="margin:0;">Publications &amp; Editions</h2>
+            <p class="panel-intro" style="margin:0.25rem 0 0;">Manage monitored editions, test individual sources, and connect publisher sign-in sessions.</p>
+          </div>
+          <button type="button" id="open-add-pub-btn" class="btn btn-primary" command="show-modal" commandfor="add-pub-dialog">Add publication</button>
+        </div>
+        <div id="pub-status-msg" role="status" aria-live="polite" class="status-banner" hidden></div>
+        <div id="publications-list" class="source-cards"></div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="add-pub-dialog" aria-labelledby="add-pub-title" closedby="any">
+    <h1 id="add-pub-title" class="dialog-title">Add Publication or Edition</h1>
+    <form id="add-pub-form">
+      <fieldset class="dialog-fieldset">
+        <legend>How would you like to add?</legend>
+        <label class="radio-inline">
+          <input type="radio" name="addMode" value="catalog" checked autofocus> Choose supported publisher &amp; editions
+        </label>
+        <label class="radio-inline">
+          <input type="radio" name="addMode" value="url"> Paste an e-paper edition link
+        </label>
+      </fieldset>
+
+      <div id="add-mode-catalog">
+        <div class="form-field">
+          <label for="add-pub-select">Publisher</label>
+          <select id="add-pub-select" name="publisherKey">
+            <option value="eenadu">Eenadu</option>
+            <option value="andhrajyothy">ABN Andhra Jyothy</option>
+            <option value="sakshi">Sakshi</option>
+            <option value="visalaandhra">Visalaandhra</option>
+            <option value="surya">Surya</option>
+            <option value="vaartha">Vaartha</option>
+            <option value="prajasakti">Prajasakti</option>
+            <option value="prabhanews">Andhra Prabha</option>
+          </select>
+        </div>
+        <fieldset class="dialog-fieldset">
+          <legend>Select editions</legend>
+          <div id="add-pub-editions" class="editions-checklist"></div>
+        </fieldset>
+      </div>
+
+      <div id="add-mode-url" hidden>
+        <div class="form-field">
+          <label for="add-pub-url">E-paper edition URL</label>
+          <input type="url" id="add-pub-url" name="url" placeholder="https://epaper.eenadu.net/Home/Index?eid=2">
+          <small class="hint">Supported publishers are validated against their reader before enabling. Unsupported publishers are saved as “Adapter needed”.</small>
+        </div>
+      </div>
+
+      <div id="add-pub-feedback" role="status" aria-live="polite" class="upload-result"></div>
+
+      <div class="dialog-actions">
+        <button type="button" id="close-add-pub-btn" class="btn btn-secondary">Cancel</button>
+        <button type="submit" id="submit-add-pub-btn" class="btn btn-primary">Add &amp; Validate</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="clipping-modal" class="dialog-card clipping-modal" aria-labelledby="clipping-modal-title">
+    <div class="clipping-modal-head">
+      <div>
+        <h2 id="clipping-modal-title">Newspaper clipping</h2>
+        <p id="clipping-modal-sub" class="clipping-modal-sub"></p>
+      </div>
+      <button type="button" id="close-clipping-modal-btn" class="btn btn-secondary btn-sm" aria-label="Close clipping preview">Close</button>
+    </div>
+    <div class="clipping-modal-body">
+      <img id="clipping-modal-img" src="" alt="Full-size newspaper clipping">
+    </div>
+    <div class="clipping-modal-actions">
+      <a id="clipping-modal-download" href="#" download class="btn btn-primary btn-sm">Download clipping</a>
+      <a id="clipping-modal-original" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open original page</a>
+    </div>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

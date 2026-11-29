@@ -1,0 +1,8 @@
+node_modules
+data
+.cache
+.env
+.git
+*.db
+*-auth.json
+.DS_Store

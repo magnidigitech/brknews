@@ -1,0 +1,20 @@
+services:
+  epaper-monitor:
+    build: .
+    container_name: guntur-epaper-monitor
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    shm_size: "1gb"
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:3080:3080"
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3080/ | grep -qE '^(200|401)$'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

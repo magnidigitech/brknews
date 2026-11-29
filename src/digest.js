@@ -1,0 +1,195 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { getLatestScanForDate, getMentions, getTelegramDelivery, recordTelegramDelivery } from './db.js';
+import { groupMentionsByStory } from './grouping.js';
+
+const DIGEST_DIR = path.resolve(process.cwd(), 'data', 'digests');
+
+export function buildDigestData(issueDate) {
+  const confirmed = groupMentionsByStory(getMentions({ issueDate, reviewStatus: 'confirmed' }));
+  const review = groupMentionsByStory(getMentions({ issueDate, reviewStatus: 'needs_review' }));
+  const scan = getLatestScanForDate(issueDate);
+
+  const flaggedSources = (scan?.sources || [])
+    .filter((s) => s.status !== 'ok' || s.pages_failed > 0)
+    .map((s) => ({
+      publisher: s.publisher,
+      edition: s.edition,
+      status: s.status,
+      message: s.message || s.status,
+      pagesDiscovered: s.pages_discovered,
+      pagesScanned: s.pages_scanned,
+      pagesFailed: s.pages_failed,
+    }));
+
+  const lines = [];
+  lines.push(`# Guntur E-Paper Daily Digest — ${issueDate}`);
+  lines.push(`Subject: Rajya Sabha MP Sri Bhashyam Ramakrishna`);
+  lines.push('');
+
+  if (confirmed.length > 0) {
+    lines.push(`## Confirmed Mentions (${confirmed.length})`);
+    for (const m of confirmed) {
+      const srcSummary = (m.sources || []).map((s) => s.label).join(' | ');
+      lines.push(`- **${m.publisher}** (${srcSummary || `${m.edition}, ${m.page_label || m.page_id}`})`);
+      if (m.headline) lines.push(`  - Headline: ${m.headline}`);
+      lines.push(`  - Excerpt: ${m.excerpt}`);
+      for (const s of m.sources || [{ label: m.page_label || m.page_id, page_url: m.page_url, article_url: m.article_url }]) {
+        lines.push(`  - Open original page (${s.label}): ${s.page_url}`);
+        if (s.article_url) lines.push(`  - Open article (${s.label}): ${s.article_url}`);
+      }
+    }
+    lines.push('');
+  } else if (scan && flaggedSources.length === 0 && scan.summary?.totalDiscovered > 0) {
+    lines.push(`## Confirmed Mentions (0)`);
+    lines.push(`No matches detected across ${scan.summary.totalScanned} scanned pages.`);
+    lines.push('');
+  } else {
+    lines.push(`## Confirmed Mentions (0)`);
+    lines.push(`Partial coverage — some expected pages or editions could not be checked.`);
+    lines.push('');
+  }
+
+  if (review.length > 0) {
+    lines.push(`## Needs Review (${review.length})`);
+    for (const m of review) {
+      const srcSummary = (m.sources || []).map((s) => s.label).join(' | ');
+      lines.push(`- **${m.publisher}** (${srcSummary || `${m.edition}, ${m.page_label || m.page_id}`}) — ${m.match_reason}`);
+      lines.push(`  - Excerpt: ${m.excerpt}`);
+      for (const s of m.sources || [{ label: m.page_label || m.page_id, page_url: m.page_url }]) {
+        lines.push(`  - Open original page (${s.label}): ${s.page_url}`);
+      }
+    }
+    lines.push('');
+  }
+
+  lines.push(`## Edition & Scan Coverage`);
+  if (!scan) {
+    lines.push(`- No scan recorded for ${issueDate}.`);
+  } else {
+    for (const s of scan.sources || []) {
+      const flag = s.status !== 'ok' || s.pages_failed > 0 ? ' [FLAGGED]' : '';
+      lines.push(`- **${s.publisher}** (${s.edition}): ${s.status}${flag} — ${s.pages_scanned}/${s.pages_discovered} pages scanned${s.message ? ` (${s.message})` : ''}`);
+    }
+  }
+
+  return {
+    issueDate,
+    confirmedCount: confirmed.length,
+    reviewCount: review.length,
+    flaggedSources,
+    markdown: lines.join('\n'),
+    channels: {
+      localMarkdownFile: `data/digests/${issueDate}.md`,
+      dashboardApi: `/api/digest?date=${issueDate}`,
+      webhook: process.env.DIGEST_WEBHOOK_URL ? 'configured' : 'not_configured (set DIGEST_WEBHOOK_URL)',
+      email: 'not_configured (no SMTP configured)',
+    },
+  };
+}
+
+export function formatTelegramDigest(issueDate, { test = false } = {}) {
+  const confirmed = groupMentionsByStory(getMentions({ issueDate, reviewStatus: 'confirmed' }));
+  const scan = getLatestScanForDate(issueDate);
+  const lines = [];
+  if (test) lines.push('[TEST DIGEST]');
+  lines.push(`Guntur E-Paper Digest — ${issueDate}`);
+  lines.push(`Subject: Rajya Sabha MP Sri Bhashyam Ramakrishna`);
+  lines.push('');
+
+  if (confirmed.length > 0) {
+    lines.push(`Confirmed Mentions (${confirmed.length}):`);
+    for (const m of confirmed) {
+      const srcSummary = (m.sources || []).map((s) => s.label).join(' | ');
+      lines.push(`\n• ${m.publisher} (${srcSummary || m.edition})`);
+      if (m.headline) lines.push(`  ${m.headline}`);
+      for (const s of m.sources || [{ label: m.page_label || m.page_id, page_url: m.page_url }]) {
+        lines.push(`  - ${s.label}: ${s.page_url}`);
+      }
+    }
+  } else {
+    lines.push('Confirmed Mentions: 0');
+  }
+
+  if (scan?.summary) {
+    lines.push('');
+    lines.push(`Coverage: ${scan.summary.totalScanned}/${scan.summary.totalDiscovered} pages scanned (${scan.summary.totalFailed} failed)`);
+  }
+  return lines.join('\n').slice(0, 4000);
+}
+
+async function postTelegramMessage(text) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !chatId) {
+    return { sent: false, reason: 'TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not configured' };
+  }
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text,
+      disable_web_page_preview: true,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.description || `Telegram HTTP ${res.status}`);
+  }
+  return { sent: true, messageId: data.result?.message_id || null };
+}
+
+export async function deliverTelegramDigest(issueDate, { test = false, force = false } = {}) {
+  const text = formatTelegramDigest(issueDate, { test });
+  const digestHash = crypto.createHash('sha256').update(text).digest('hex');
+
+  if (!test && process.env.TELEGRAM_LIVE_DELIVERY !== 'true') {
+    return { sent: false, skipped: true, reason: 'TELEGRAM_LIVE_DELIVERY is not enabled (opt-in)', text, digestHash };
+  }
+
+  if (!test && !force) {
+    const existing = getTelegramDelivery(issueDate);
+    if (existing && existing.status === 'sent' && existing.digest_hash === digestHash) {
+      return { sent: false, deduplicated: true, messageId: existing.message_id, text, digestHash };
+    }
+  }
+
+  const res = await postTelegramMessage(text);
+  if (res.sent && !test) {
+    recordTelegramDelivery({ issueDate, digestHash, messageId: res.messageId, status: 'sent' });
+  }
+  return { ...res, text, digestHash };
+}
+
+export async function generateAndDeliverDigest(issueDate) {
+  const digest = buildDigestData(issueDate);
+  await fs.mkdir(DIGEST_DIR, { recursive: true });
+  const filePath = path.join(DIGEST_DIR, `${issueDate}.md`);
+  await fs.writeFile(filePath, digest.markdown, 'utf8');
+
+  let telegram = { sent: false, skipped: true };
+  try {
+    telegram = await deliverTelegramDigest(issueDate);
+  } catch (err) {
+    console.error(`[Telegram digest ${issueDate}] failed:`, err.message);
+    telegram = { sent: false, error: err.message };
+  }
+
+  if (process.env.DIGEST_WEBHOOK_URL) {
+    try {
+      await fetch(process.env.DIGEST_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: digest.markdown, digest }),
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch (err) {
+      console.error(`[Digest webhook ${issueDate}] failed:`, err.message);
+    }
+  }
+
+  return { ...digest, filePath, telegram };
+}

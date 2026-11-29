@@ -1,0 +1,493 @@
+import crypto from 'node:crypto';
+import express from 'express';
+import multer from 'multer';
+import cron from 'node-cron';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  getMentions,
+  getLatestScanForDate,
+  getRecentScans,
+  getScanById,
+  updateMentionStatus,
+  listPublications,
+  getPublicationById,
+  upsertPublication,
+  setPublicationEnabled,
+} from './db.js';
+import { runScan, startScan, scanUploadedFile, isScanRunning, getActiveScanInfo } from './scanner.js';
+import { todayKolkataIso } from './adapters/utils.js';
+import { buildDigestData, deliverTelegramDigest } from './digest.js';
+import { groupMentionsByStory } from './grouping.js';
+import { SUPPORTED_CATALOG, validatePastedEdition } from './publications.js';
+import { openPublisherLoginWindow, checkPublisherConnection, disconnectPublisher, importAuthSession } from './auth.js';
+
+const PORT = Number(process.env.PORT || 3080);
+const UPLOAD_DIR = path.resolve(process.cwd(), 'data', 'uploads');
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
+  filename: (_req, file, cb) => {
+    const safe = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+    cb(null, `${Date.now()}-${safe}`);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 35 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ok = /\.(pdf|png|jpe?g|webp)$/i.test(file.originalname);
+    cb(ok ? null : new Error('Only PDF, PNG, JPG, or WEBP files are supported'), ok);
+  },
+});
+
+const app = express();
+app.use(express.json({ limit: '5mb' }));
+
+// Optional app-level Basic Auth protecting the entire dashboard and API
+if (process.env.APP_AUTH_USER && process.env.APP_AUTH_PASS) {
+  const expectedUser = Buffer.from(process.env.APP_AUTH_USER, 'utf8');
+  const expectedPass = Buffer.from(process.env.APP_AUTH_PASS, 'utf8');
+  app.use((req, res, next) => {
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Basic ')) {
+      const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
+      const idx = decoded.indexOf(':');
+      if (idx !== -1) {
+        const u = Buffer.from(decoded.slice(0, idx), 'utf8');
+        const p = Buffer.from(decoded.slice(idx + 1), 'utf8');
+        if (
+          u.length === expectedUser.length &&
+          p.length === expectedPass.length &&
+          crypto.timingSafeEqual(u, expectedUser) &&
+          crypto.timingSafeEqual(p, expectedPass)
+        ) {
+          return next();
+        }
+      }
+    }
+    res.set('WWW-Authenticate', 'Basic realm="Guntur E-Paper Monitor"');
+    return res.status(401).send('Authentication required');
+  });
+}
+
+app.use('/uploads', express.static(UPLOAD_DIR));
+app.use(express.static(path.resolve(process.cwd(), 'public')));
+
+function publisherCacheDir(publisher) {
+  const p = (publisher || '').toLowerCase();
+  if (p.includes('eenadu')) return 'eenadu';
+  if (p.includes('jyothy')) return 'andhrajyothy';
+  if (p.includes('sakshi')) return 'sakshi';
+  if (p.includes('visalaandhra')) return 'visalaandhra';
+  if (p.includes('surya')) return 'surya';
+  if (p.includes('vaartha')) return 'vaartha';
+  if (p.includes('prajasakti')) return 'prajasakti';
+  if (p.includes('prabha')) return 'prabhanews';
+  return null;
+}
+
+function attachCachedImageUrl(m) {
+  let cachedImageUrl = null;
+  const dir = publisherCacheDir(m.publisher);
+  if (dir && /^\d{4}-\d{2}-\d{2}$/.test(m.issue_date) && m.page_id) {
+    const filePath = path.resolve(process.cwd(), 'data', 'cache', dir, m.issue_date, `${m.page_id}.jpg`);
+    if (fs.existsSync(filePath)) {
+      cachedImageUrl = `/api/page-image?publisher=${encodeURIComponent(dir)}&date=${encodeURIComponent(m.issue_date)}&pageId=${encodeURIComponent(m.page_id)}`;
+    }
+  }
+
+  let clippingUrl = null;
+  let clippingDownloadUrl = null;
+  if (m.clipping_path) {
+    const clippingsRoot = path.resolve(process.cwd(), 'data', 'clippings');
+    const resolved = path.resolve(clippingsRoot, m.clipping_path);
+    if (resolved.startsWith(clippingsRoot + path.sep) && fs.existsSync(resolved)) {
+      clippingUrl = `/api/clipping?path=${encodeURIComponent(m.clipping_path)}`;
+      clippingDownloadUrl = `${clippingUrl}&download=1`;
+    }
+  }
+
+  return {
+    ...m,
+    cached_image_url: cachedImageUrl,
+    clipping_url: clippingUrl,
+    clipping_download_url: clippingDownloadUrl,
+  };
+}
+
+app.get('/api/clipping', (req, res) => {
+  const rel = String(req.query.path || '');
+  if (!rel || rel.includes('..')) {
+    return res.status(400).send('Invalid clipping path');
+  }
+  const clippingsRoot = path.resolve(process.cwd(), 'data', 'clippings');
+  const resolved = path.resolve(clippingsRoot, rel);
+  if (!resolved.startsWith(clippingsRoot + path.sep) || !fs.existsSync(resolved)) {
+    return res.status(404).send('Clipping not found');
+  }
+  if (req.query.download === '1') {
+    res.download(resolved, path.basename(resolved));
+  } else {
+    res.sendFile(resolved);
+  }
+});
+
+app.get('/api/page-image', (req, res) => {
+  const pub = String(req.query.publisher || '').replace(/[^a-z]/g, '');
+  const date = String(req.query.date || '');
+  const pageId = String(req.query.pageId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const layer = String(req.query.layer || '');
+  if (!pub || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !pageId) {
+    return res.status(400).send('Invalid parameters');
+  }
+  const dir = path.resolve(process.cwd(), 'data', 'cache', pub, date);
+  const jpgPath = path.join(dir, `${pageId}.jpg`);
+  const pngPath = path.join(dir, `${pageId}.png`);
+  const hasJpg = fs.existsSync(jpgPath);
+  const hasPng = fs.existsSync(pngPath);
+
+  if (layer === 'jpg' && hasJpg) return res.sendFile(jpgPath);
+  if (layer === 'png' && hasPng) return res.sendFile(pngPath);
+  if (!hasJpg && !hasPng) return res.status(404).send('Cached page image not found');
+  if (hasJpg && !hasPng) return res.sendFile(jpgPath);
+  if (!hasJpg && hasPng) return res.sendFile(pngPath);
+
+  // Both background JPG and text-overlay PNG exist: render composite viewer
+  const base = `/api/page-image?publisher=${encodeURIComponent(pub)}&date=${encodeURIComponent(date)}&pageId=${encodeURIComponent(pageId)}`;
+  res.type('html').send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>${pub} · ${date} · Page ${pageId}</title>
+  <style>
+    body { margin: 0; background: #1e1e1e; display: flex; justify-content: center; padding: 12px; }
+    .page-stack { position: relative; max-width: 1200px; width: 100%; background: #fff; box-shadow: 0 4px 24px rgba(0,0,0,0.45); }
+    .page-stack img.bg { display: block; width: 100%; height: auto; }
+    .page-stack img.fg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div class="page-stack">
+    <img class="bg" src="${base}&layer=jpg" alt="Newspaper page background">
+    <img class="fg" src="${base}&layer=png" alt="Newspaper page text overlay">
+  </div>
+</body>
+</html>`);
+});
+
+app.get('/api/dashboard', (req, res) => {
+  const todayDate = todayKolkataIso();
+  const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+    ? req.query.date
+    : todayDate;
+
+  const todayMentions = groupMentionsByStory(
+    getMentions({ issueDate: selectedDate, reviewStatus: 'confirmed' }).map(attachCachedImageUrl)
+  );
+  const needsReview = groupMentionsByStory(
+    getMentions({ reviewStatus: 'needs_review' }).map(attachCachedImageUrl)
+  );
+  const history = groupMentionsByStory(
+    getMentions({ reviewStatus: 'confirmed' }).map(attachCachedImageUrl)
+  );
+  const scanStatus = getLatestScanForDate(selectedDate);
+  const recentScans = getRecentScans(12);
+
+  let emptyState = null;
+  if (todayMentions.length === 0) {
+    if (!scanStatus) {
+      emptyState = {
+        kind: 'not_scanned',
+        title: `No scan recorded for ${selectedDate}`,
+        detail: 'Click "Scan now" to discover pages and scan today’s Guntur editions.',
+      };
+    } else if (
+      scanStatus.status === 'completed' &&
+      scanStatus.summary?.allSourcesOk &&
+      scanStatus.summary?.totalFailed === 0 &&
+      scanStatus.summary?.totalDiscovered > 0
+    ) {
+      emptyState = {
+        kind: 'clean_empty',
+        title: 'No matches detected',
+        detail: `All ${scanStatus.summary.totalScanned} discovered pages across every configured publisher were scanned successfully.`,
+      };
+    } else {
+      const blockedOrFailed = (scanStatus.sources || [])
+        .filter((s) => s.status !== 'ok' || s.pages_failed > 0)
+        .map((s) => `${s.publisher}: ${s.message || s.status}`);
+      emptyState = {
+        kind: 'partial',
+        title: 'Partial coverage',
+        detail: blockedOrFailed.length
+          ? blockedOrFailed.join(' | ')
+          : `Scanned ${scanStatus.summary?.totalScanned || 0} of ${scanStatus.summary?.totalDiscovered || 0} expected pages.`,
+      };
+    }
+  }
+
+  res.json({
+    todayDate,
+    selectedDate,
+    isScanning: isScanRunning(),
+    activeScan: getActiveScanInfo(),
+    todayMentions,
+    needsReview,
+    history,
+    scanStatus,
+    recentScans,
+    emptyState,
+    digest: buildDigestData(selectedDate),
+    publications: listPublications(),
+    catalog: SUPPORTED_CATALOG,
+  });
+});
+
+app.get('/api/publications', (_req, res) => {
+  res.json({ publications: listPublications(), catalog: SUPPORTED_CATALOG });
+});
+
+app.post('/api/publications', async (req, res) => {
+  try {
+    const { mode, url, publisherKey, editionIds } = req.body || {};
+    if (mode === 'url' || url) {
+      if (!url) return res.status(400).json({ error: 'Please provide an e-paper edition URL.' });
+      const result = await validatePastedEdition(url.trim());
+      return res.status(201).json(result);
+    }
+
+    const cat = SUPPORTED_CATALOG[publisherKey];
+    if (!cat) {
+      return res.status(400).json({ error: 'Unknown publisher selected.' });
+    }
+    const chosen = Array.isArray(editionIds) && editionIds.length
+      ? cat.editions.filter((e) => editionIds.includes(e.editionId))
+      : [];
+    if (chosen.length === 0) {
+      return res.status(400).json({ error: 'Select at least one edition.' });
+    }
+
+    const added = chosen.map((ed) =>
+      upsertPublication({
+        publisher: cat.publisher,
+        editionName: ed.editionName,
+        editionId: ed.editionId,
+        editionSlug: ed.editionSlug,
+        sourceUrl: ed.sourceUrl,
+        adapterKey: cat.adapterKey,
+        enabled: true,
+        requiresAuth: cat.requiresAuth,
+        accessStatus: cat.requiresAuth ? 'sign_in_required' : 'ok',
+      })
+    );
+    return res.status(201).json({
+      added,
+      message: `Added ${added.length} edition(s) for ${cat.publisher}.`,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.patch('/api/publications/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const pub = getPublicationById(id);
+  if (!pub) return res.status(404).json({ error: 'Publication not found' });
+  const updated = setPublicationEnabled(id, Boolean(req.body?.enabled));
+  res.json({ publication: updated });
+});
+
+app.post('/api/publications/:id/test-scan', (req, res) => {
+  if (isScanRunning()) {
+    return res.status(409).json({
+      error: 'A scan is already in progress',
+      activeScan: getActiveScanInfo(),
+    });
+  }
+  const id = Number(req.params.id);
+  const pub = getPublicationById(id);
+  if (!pub) return res.status(404).json({ error: 'Publication not found' });
+  if (pub.adapter_key === 'unsupported') {
+    return res.status(400).json({ error: 'Adapter needed for this publication. Use Manual PDF/Image Upload.' });
+  }
+  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date)
+    ? req.body.date
+    : todayKolkataIso();
+
+  const { scanId } = startScan(issueDate, {
+    triggerType: 'test',
+    publicationId: id,
+  });
+  res.status(202).json({ accepted: true, scanId, issueDate, publicationId: id });
+});
+
+app.post('/api/publications/:id/auth/login', async (req, res) => {
+  const id = Number(req.params.id);
+  const pub = getPublicationById(id);
+  if (!pub) return res.status(404).json({ error: 'Publication not found' });
+  try {
+    const result = await openPublisherLoginWindow(pub);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/publications/:id/auth/check', async (req, res) => {
+  const id = Number(req.params.id);
+  const pub = getPublicationById(id);
+  if (!pub) return res.status(404).json({ error: 'Publication not found' });
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date) ? req.body.date : todayKolkataIso();
+  try {
+    const result = await checkPublisherConnection(pub, date);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/publications/:id/auth/disconnect', async (req, res) => {
+  const id = Number(req.params.id);
+  const pub = getPublicationById(id);
+  if (!pub) return res.status(404).json({ error: 'Publication not found' });
+  try {
+    const result = await disconnectPublisher(pub);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/digest', (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+    ? req.query.date
+    : todayKolkataIso();
+  res.json(buildDigestData(date));
+});
+
+app.post('/api/scan', (req, res) => {
+  if (isScanRunning()) {
+    return res.status(409).json({
+      error: 'A scan is already in progress',
+      activeScan: getActiveScanInfo(),
+    });
+  }
+  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date)
+    ? req.body.date
+    : todayKolkataIso();
+
+  const { scanId } = startScan(issueDate, {
+    triggerType: 'manual',
+    bypassCache: Boolean(req.body?.bypassCache),
+  });
+  res.status(202).json({ accepted: true, scanId, issueDate });
+});
+
+app.get('/api/scans/:scanId', (req, res) => {
+  const { scanId } = req.params;
+  const active = getActiveScanInfo();
+  if (active && active.scanId === scanId) {
+    return res.json({
+      scanId,
+      issueDate: active.issueDate,
+      status: 'running',
+      progress: active.progress,
+    });
+  }
+  const stored = getScanById(scanId);
+  if (!stored) {
+    return res.status(404).json({ error: 'Scan not found' });
+  }
+  res.json({
+    scanId: stored.id,
+    issueDate: stored.issue_date,
+    status: stored.status,
+    summary: stored.summary,
+    progress: stored.progress,
+  });
+});
+
+app.post('/api/mentions/:id/review', (req, res) => {
+  const id = Number(req.params.id);
+  const action = req.body?.action;
+  if (!Number.isInteger(id) || !['confirm', 'dismiss'].includes(action)) {
+    return res.status(400).json({ error: 'Invalid mention ID or action' });
+  }
+  updateMentionStatus(id, action === 'confirm' ? 'confirmed' : 'dismissed');
+  res.json({ ok: true, id, reviewStatus: action === 'confirm' ? 'confirmed' : 'dismissed' });
+});
+
+app.post('/api/upload', upload.single('file'), async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ error: 'Please select a PDF or image file to upload.' });
+  }
+  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.issueDate)
+    ? req.body.issueDate
+    : todayKolkataIso();
+
+  try {
+    const results = await scanUploadedFile({
+      filePath: req.file.path,
+      originalName: req.file.originalname,
+      publisher: req.body?.publisher?.trim() || 'Manual Upload',
+      edition: req.body?.edition?.trim() || 'Guntur',
+      issueDate,
+      pageLabel: req.body?.pageLabel?.trim() || '',
+      pageUrl: req.body?.pageUrl?.trim() || '',
+    });
+    res.json({ ok: true, issueDate, results });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/publications/:id/import-auth', (req, res) => {
+  const id = Number(req.params.id);
+  const pub = getPublicationById(id);
+  if (!pub) return res.status(404).json({ error: 'Publication not found' });
+  try {
+    importAuthSession(pub.adapter_key, req.body?.storageState || req.body);
+    res.json({ ok: true, message: `Imported session for ${pub.publisher}. Click Check connection to verify.` });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/digest/test', async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date) ? req.body.date : todayKolkataIso();
+  try {
+    const result = await deliverTelegramDigest(date, { test: true });
+    res.json({ ok: true, issueDate: date, ...result });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Daily scheduled job: default 4:00 a.m. IST (Asia/Kolkata)
+const DAILY_SCAN_CRON = process.env.DAILY_SCAN_CRON || '0 4 * * *';
+const DAILY_SCAN_TIMEZONE = process.env.DAILY_SCAN_TIMEZONE || 'Asia/Kolkata';
+const ENABLE_DAILY_SCHEDULE = process.env.ENABLE_DAILY_SCHEDULE !== 'false';
+
+if (ENABLE_DAILY_SCHEDULE) {
+  cron.schedule(
+    DAILY_SCAN_CRON,
+    () => {
+      const date = todayKolkataIso();
+      console.log(`[Cron ${DAILY_SCAN_CRON} ${DAILY_SCAN_TIMEZONE}] Starting daily Guntur e-paper scan for ${date}`);
+      if (!isScanRunning()) {
+        runScan(date, { triggerType: 'scheduled' }).catch((err) => {
+          console.error(`[Cron ${date}] Scan error:`, err);
+        });
+      }
+    },
+    { timezone: DAILY_SCAN_TIMEZONE }
+  );
+}
+
+app.listen(PORT, () => {
+  console.log(`Guntur E-Paper Monitor running at http://localhost:${PORT}`);
+  console.log(`Daily schedule: ${ENABLE_DAILY_SCHEDULE ? `${DAILY_SCAN_CRON} ${DAILY_SCAN_TIMEZONE}` : 'disabled (ENABLE_DAILY_SCHEDULE=false)'}`);
+});

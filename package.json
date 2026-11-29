@@ -1,0 +1,21 @@
+{
+  "name": "guntur-epaper-monitor",
+  "version": "1.0.0",
+  "description": "Guntur e-paper monitoring web app for Rajya Sabha MP Sri Bhashyam Ramakrishna",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "scan": "node src/cli-scan.js",
+    "pilot": "node src/pilot.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "express": "^5.1.0",
+    "multer": "^2.0.0",
+    "node-cron": "^4.0.7",
+    "playwright-core": "^1.52.0"
+  }
+}

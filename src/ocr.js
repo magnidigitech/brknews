@@ -1,0 +1,226 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import path from 'node:path';
+import { getOcrCache, setOcrCache } from './db.js';
+
+const execFileAsync = promisify(execFile);
+
+const TESSDATA_DIR =
+  process.env.TESSDATA_PREFIX ||
+  (fsSync.existsSync('/opt/homebrew/share/tessdata') ? '/opt/homebrew/share/tessdata' : undefined);
+export const OCR_CONFIG_VERSION = 'tel+eng-v2-fast-fallback';
+
+async function runTesseract(absPath, psm) {
+  const env = { ...process.env, OMP_THREAD_LIMIT: '1' };
+  if (TESSDATA_DIR) env.TESSDATA_PREFIX = TESSDATA_DIR;
+  const { stdout } = await execFileAsync(
+    'tesseract',
+    [absPath, 'stdout', '-l', 'tel+eng', '--psm', String(psm)],
+    {
+      env,
+      maxBuffer: 25 * 1024 * 1024,
+      timeout: 90000,
+    }
+  );
+  return stdout || '';
+}
+
+/**
+ * Run Tesseract Telugu+English OCR on an image file inside the workspace.
+ * Falls back to --psm 11 (sparse text) when --psm 3 returns < 50 chars.
+ */
+export async function runOcrOnImage(imagePath) {
+  const absPath = path.resolve(imagePath);
+  let text = await runTesseract(absPath, 3);
+  if (text.trim().length < 50) {
+    const sparse = await runTesseract(absPath, 11);
+    if (sparse.trim().length > text.trim().length) {
+      text = sparse;
+    }
+  }
+  return text;
+}
+
+async function getImageDimensions(absPath) {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0:s=x', absPath],
+      { timeout: 5000 }
+    );
+    const [w, h] = stdout.trim().split('x').map(Number);
+    return { width: w || 0, height: h || 0 };
+  } catch {
+    return { width: 0, height: 0 };
+  }
+}
+
+/**
+ * Run full-page OCR AND overlapping 2x3 column/region crop OCR on high-res newspaper pages.
+ * Used for deep verification and as a fallback for sparse/low-quality or partial-match pages.
+ */
+export async function runLayeredOcrOnImage(imagePath) {
+  const absPath = path.resolve(imagePath);
+  const fullText = await runOcrOnImage(absPath);
+  const regions = [{ regionId: 'full_page', text: fullText }];
+
+  const { width, height } = await getImageDimensions(absPath);
+  if (width < 1200 || height < 1500) {
+    return { fullText, regions };
+  }
+
+  const tmpDir = path.join(path.dirname(absPath), `.tiles-${path.basename(absPath, path.extname(absPath))}`);
+  await fs.mkdir(tmpDir, { recursive: true });
+
+  const tileSpecs = [];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 2; c++) {
+      const cw = Math.round(width * 0.56);
+      const ch = Math.round(height * 0.38);
+      const ox = c === 0 ? 0 : width - cw;
+      const oy = r === 0 ? 0 : r === 1 ? Math.round(height * 0.31) : height - ch;
+      tileSpecs.push({
+        regionId: `col_${c + 1}_row_${r + 1}`,
+        cw,
+        ch,
+        ox,
+        oy,
+        outPath: path.join(tmpDir, `tile_${r}_${c}.jpg`),
+      });
+    }
+  }
+
+  try {
+    for (let i = 0; i < tileSpecs.length; i += 4) {
+      const batch = tileSpecs.slice(i, i + 4);
+      const batchResults = await Promise.all(
+        batch.map(async (t) => {
+          await execFileAsync(
+            'ffmpeg',
+            ['-y', '-i', absPath, '-vf', `crop=${t.cw}:${t.ch}:${t.ox}:${t.oy}`, '-q:v', '2', t.outPath],
+            { timeout: 15000 }
+          );
+          const text = await runOcrOnImage(t.outPath);
+          return { regionId: t.regionId, text };
+        })
+      );
+      regions.push(...batchResults);
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  const combined = regions.map((r) => r.text).filter(Boolean).join('\n');
+  return { fullText: combined.length > fullText.length ? combined : fullText, regions };
+}
+
+/**
+ * Fast OCR with smart deep fallback:
+ * Runs 1 fast full-page pass (--psm 3, OMP_THREAD_LIMIT=1), and triggers 2x3 deep crop OCR
+ * only if the output is sparse (< 1500 chars) or contains a partial Ramakrishna/Bhashyam signal.
+ */
+async function runFastWithDeepFallback(absPath) {
+  const fullText = await runOcrOnImage(absPath);
+  const needsDeep =
+    fullText.trim().length < 1500 ||
+    (/రామకృష్ణ|భాష్యం|ramakrishna|bhashyam/i.test(fullText) && !/భాష్యం\s*రామకృష్ణ|bhashyam\s+ramakrishna/i.test(fullText));
+
+  if (!needsDeep) {
+    return { fullText, regions: [{ regionId: 'full_page', text: fullText }] };
+  }
+
+  const { width, height } = await getImageDimensions(absPath);
+  if (width < 1200 || height < 1500) {
+    return { fullText, regions: [{ regionId: 'full_page', text: fullText }] };
+  }
+
+  return runLayeredOcrOnImage(absPath);
+}
+
+/**
+ * Download an image URL (or reuse cached bytes if unchanged) and run cached OCR by (imageHash, ocrConfig).
+ */
+export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layered = true, bypassCache = false } = {}) {
+  await fs.mkdir(path.dirname(cachePath), { recursive: true });
+
+  let buf = null;
+  if (!bypassCache) {
+    try {
+      const existing = await fs.readFile(cachePath);
+      if (existing.length >= 5000) buf = existing;
+    } catch {
+      // Not cached locally yet
+    }
+  }
+
+  if (!buf) {
+    const headers = {
+      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+    };
+    if (referer) headers.Referer = referer;
+
+    const res = await fetch(imageUrl, { headers, signal: AbortSignal.timeout(30000) });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} downloading ${imageUrl}`);
+    }
+    buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 5000) {
+      throw new Error(`Image too small (${buf.length} bytes) from ${imageUrl}`);
+    }
+    await fs.writeFile(cachePath, buf);
+  }
+
+  const imageHash = crypto.createHash('sha256').update(buf).digest('hex');
+  const configKey = layered ? OCR_CONFIG_VERSION : `${OCR_CONFIG_VERSION}-single`;
+  if (!bypassCache) {
+    const cached = getOcrCache(imageHash, configKey);
+    if (cached) {
+      return { text: cached.fullText, regions: cached.regions, bytes: buf.length, cacheHit: true };
+    }
+  }
+
+  const result = layered
+    ? await runFastWithDeepFallback(path.resolve(cachePath))
+    : await (async () => {
+        const text = await runOcrOnImage(cachePath);
+        return { fullText: text, regions: [{ regionId: 'full_page', text }] };
+      })();
+
+  setOcrCache(imageHash, configKey, result);
+  return { text: result.fullText, regions: result.regions, bytes: buf.length, cacheHit: false };
+}
+
+/**
+ * Bounded concurrency worker pool helper.
+ */
+export async function mapWithPool(items, concurrency, workerFn) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const i = nextIdx++;
+      if (i >= items.length) break;
+      results[i] = await workerFn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+/**
+ * Convert a PDF file to PNG page images using pdftoppm and return their paths.
+ */
+export async function pdfToImages(pdfPath, outputDir) {
+  await fs.mkdir(outputDir, { recursive: true });
+  const prefix = path.join(outputDir, 'page');
+  await execFileAsync('pdftoppm', ['-png', '-r', '200', path.resolve(pdfPath), prefix], {
+    timeout: 120000,
+  });
+  const files = (await fs.readdir(outputDir))
+    .filter((f) => f.startsWith('page-') && f.endsWith('.png'))
+    .sort();
+  return files.map((f) => path.join(outputDir, f));
+}

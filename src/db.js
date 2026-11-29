@@ -1,0 +1,592 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const DB_PATH = path.join(DATA_DIR, 'monitor.db');
+export const db = new DatabaseSync(DB_PATH);
+
+db.exec(`
+  PRAGMA journal_mode = WAL;
+
+  CREATE TABLE IF NOT EXISTS scans (
+    id TEXT PRIMARY KEY,
+    issue_date TEXT NOT NULL,
+    trigger_type TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    summary_json TEXT,
+    progress_json TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS source_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scan_id TEXT NOT NULL,
+    publisher TEXT NOT NULL,
+    edition TEXT NOT NULL,
+    issue_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    message TEXT,
+    pages_discovered INTEGER DEFAULT 0,
+    pages_scanned INTEGER DEFAULT 0,
+    pages_failed INTEGER DEFAULT 0,
+    page_ids_json TEXT,
+    sample_url TEXT,
+    checked_at TEXT NOT NULL,
+    FOREIGN KEY (scan_id) REFERENCES scans(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS mentions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    publisher TEXT NOT NULL,
+    edition TEXT NOT NULL,
+    issue_date TEXT NOT NULL,
+    page_id TEXT NOT NULL,
+    page_label TEXT,
+    page_url TEXT NOT NULL,
+    article_url TEXT,
+    headline TEXT,
+    excerpt TEXT,
+    match_type TEXT NOT NULL,
+    match_reason TEXT,
+    confidence REAL DEFAULT 1.0,
+    review_status TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(publisher, edition, issue_date, page_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS scanned_pages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    publisher TEXT NOT NULL,
+    edition TEXT NOT NULL,
+    issue_date TEXT NOT NULL,
+    page_id TEXT NOT NULL,
+    page_label TEXT,
+    page_url TEXT NOT NULL,
+    image_url TEXT,
+    status TEXT NOT NULL,
+    ocr_chars INTEGER DEFAULT 0,
+    text_preview TEXT,
+    error TEXT,
+    scanned_at TEXT NOT NULL,
+    UNIQUE(publisher, edition, issue_date, page_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS ocr_cache (
+    image_hash TEXT NOT NULL,
+    ocr_config TEXT NOT NULL,
+    ocr_chars INTEGER NOT NULL,
+    full_text TEXT NOT NULL,
+    regions_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (image_hash, ocr_config)
+  );
+
+  CREATE TABLE IF NOT EXISTS publications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    publisher TEXT NOT NULL,
+    edition_name TEXT NOT NULL,
+    edition_id TEXT,
+    edition_slug TEXT,
+    source_url TEXT NOT NULL,
+    adapter_key TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    requires_auth INTEGER NOT NULL DEFAULT 0,
+    access_status TEXT NOT NULL DEFAULT 'unknown',
+    last_successful_scan TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(publisher, edition_name, edition_id)
+  );
+`);
+
+// Seed default Guntur publications if table is empty
+const pubCount = db.prepare(`SELECT COUNT(*) AS cnt FROM publications`).get().cnt;
+if (pubCount === 0) {
+  const now = new Date().toISOString();
+  const ins = db.prepare(`
+    INSERT INTO publications (
+      publisher, edition_name, edition_id, edition_slug, source_url, adapter_key,
+      enabled, requires_auth, access_status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  ins.run(
+    'Eenadu',
+    'AMARAVATI GUNTUR',
+    '10',
+    null,
+    'https://epaper.eenadu.net/Home/Index?eid=10',
+    'eenadu',
+    1,
+    0,
+    'ok',
+    now,
+    now
+  );
+  ins.run(
+    'ABN Andhra Jyothy',
+    'Guntur (Main & District)',
+    '1',
+    'Guntur_Main',
+    'https://epaper.andhrajyothy.com/Guntur_Main?eid=1&device=desktop&view=3',
+    'andhrajyothy',
+    1,
+    0,
+    'ok',
+    now,
+    now
+  );
+  ins.run(
+    'Sakshi',
+    'Guntur',
+    '32',
+    'Guntur',
+    'https://epaper.sakshi.com/Guntur?eid=32&device=desktop&view=3',
+    'sakshi',
+    1,
+    1,
+    'sign_in_required',
+    now,
+    now
+  );
+}
+
+// Idempotently ensure the 6 additional Guntur-area editions exist without altering existing rows
+{
+  const now = new Date().toISOString();
+  const insIgnore = db.prepare(`
+    INSERT OR IGNORE INTO publications (
+      publisher, edition_name, edition_id, edition_slug, source_url, adapter_key,
+      enabled, requires_auth, access_status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const additional = [
+    ['Visalaandhra', 'Guntur', '12', 'Guntur', 'https://epaper.visalaandhra.com/Guntur?eid=12&device=desktop&view=3', 'visalaandhra', 0, 0, 'unknown'],
+    ['Surya', 'Andhra Pradesh', '8', 'andhra-pradesh', 'https://www.suryaepaper.com/category/8/andhra-pradesh', 'surya', 0, 0, 'unknown'],
+    ['Vaartha', 'Guntur Main', '15', 'guntur-main', 'https://epaper.vaartha.com/category/15/guntur-main', 'vaartha', 0, 0, 'unknown'],
+    ['Prajasakti', 'Guntur', 'guntur-57', 'guntur-57', 'https://epaper.prajasakti.com/supplement/guntur-57', 'prajasakti', 0, 0, 'unknown'],
+    ['Andhra Prabha', 'Guntur Main', 'Andhra Pradesh Mains', 'Guntur Main', 'https://epaper.prabhanews.com/viewer/?section=Andhra+Pradesh+Mains&edition=Guntur+Main&page=1', 'prabhanews', 0, 0, 'unknown'],
+    ['Andhra Prabha', 'Guntur', 'Andhra Pradesh Districts', 'Guntur', 'https://epaper.prabhanews.com/viewer/?section=Andhra+Pradesh+Districts&edition=Guntur&page=1', 'prabhanews', 0, 0, 'unknown'],
+  ];
+  for (const row of additional) {
+    insIgnore.run(...row, now, now);
+  }
+}
+
+try {
+  db.exec(`ALTER TABLE scans ADD COLUMN progress_json TEXT;`);
+} catch {
+  // Column already exists
+}
+
+for (const colDef of [
+  `ALTER TABLE mentions ADD COLUMN clipping_path TEXT;`,
+  `ALTER TABLE mentions ADD COLUMN clipping_kind TEXT;`,
+  `ALTER TABLE mentions ADD COLUMN clipping_reason TEXT;`,
+  `ALTER TABLE mentions ADD COLUMN clipping_hash TEXT;`,
+]) {
+  try {
+    db.exec(colDef);
+  } catch {
+    // Column already exists
+  }
+}
+
+// Mark any orphaned 'running' scans from a previous server process as interrupted/failed
+{
+  const stale = db.prepare(`SELECT id, progress_json FROM scans WHERE status = 'running'`).all();
+  if (stale.length > 0) {
+    const now = new Date().toISOString();
+    const upd = db.prepare(`UPDATE scans SET status = 'failed', finished_at = ?, progress_json = ? WHERE id = ?`);
+    for (const row of stale) {
+      let prog = null;
+      try {
+        prog = row.progress_json ? JSON.parse(row.progress_json) : null;
+      } catch {}
+      if (prog) {
+        prog.phase = 'finished';
+        prog.finishedAt = now;
+        prog.headlineMessage = 'Scan interrupted by server restart';
+        prog.updatedAt = now;
+      }
+      upd.run(now, prog ? JSON.stringify(prog) : null, row.id);
+    }
+  }
+}
+
+export function createScan({ id, issueDate, triggerType }) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO scans (id, issue_date, trigger_type, started_at, status)
+    VALUES (?, ?, ?, ?, 'running')
+  `).run(id, issueDate, triggerType, now);
+}
+
+export function finishScan({ id, status, summary, progress }) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE scans SET finished_at = ?, status = ?, summary_json = ?, progress_json = COALESCE(?, progress_json)
+    WHERE id = ?
+  `).run(now, status, JSON.stringify(summary), progress ? JSON.stringify(progress) : null, id);
+}
+
+export function updateScanProgress(id, progress) {
+  db.prepare(`UPDATE scans SET progress_json = ? WHERE id = ?`).run(JSON.stringify(progress), id);
+}
+
+export function getScanById(id) {
+  const scan = db.prepare(`SELECT * FROM scans WHERE id = ?`).get(id);
+  if (!scan) return null;
+  return {
+    ...scan,
+    summary: scan.summary_json ? JSON.parse(scan.summary_json) : null,
+    progress: scan.progress_json ? JSON.parse(scan.progress_json) : null,
+  };
+}
+
+export function recordSourceRun({
+  scanId,
+  publisher,
+  edition,
+  issueDate,
+  status,
+  message,
+  pagesDiscovered,
+  pagesScanned,
+  pagesFailed,
+  pageIds,
+  sampleUrl,
+}) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO source_runs (
+      scan_id, publisher, edition, issue_date, status, message,
+      pages_discovered, pages_scanned, pages_failed, page_ids_json, sample_url, checked_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    scanId,
+    publisher,
+    edition,
+    issueDate,
+    status,
+    message || null,
+    pagesDiscovered || 0,
+    pagesScanned || 0,
+    pagesFailed || 0,
+    JSON.stringify(pageIds || []),
+    sampleUrl || null,
+    now
+  );
+}
+
+export function upsertScannedPage({
+  publisher,
+  edition,
+  issueDate,
+  pageId,
+  pageLabel,
+  pageUrl,
+  imageUrl,
+  status,
+  ocrChars,
+  textPreview,
+  error,
+}) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO scanned_pages (
+      publisher, edition, issue_date, page_id, page_label, page_url, image_url,
+      status, ocr_chars, text_preview, error, scanned_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(publisher, edition, issue_date, page_id) DO UPDATE SET
+      page_label = excluded.page_label,
+      page_url = excluded.page_url,
+      image_url = excluded.image_url,
+      status = excluded.status,
+      ocr_chars = excluded.ocr_chars,
+      text_preview = excluded.text_preview,
+      error = excluded.error,
+      scanned_at = excluded.scanned_at
+  `).run(
+    publisher,
+    edition,
+    issueDate,
+    String(pageId),
+    pageLabel || null,
+    pageUrl,
+    imageUrl || null,
+    status,
+    ocrChars || 0,
+    textPreview || null,
+    error || null,
+    now
+  );
+}
+
+export function upsertMention({
+  publisher,
+  edition,
+  issueDate,
+  pageId,
+  pageLabel,
+  pageUrl,
+  articleUrl,
+  headline,
+  excerpt,
+  matchType,
+  matchReason,
+  confidence,
+  sourceKind,
+  clippingPath = null,
+  clippingKind = null,
+  clippingReason = null,
+  clippingHash = null,
+}) {
+  const now = new Date().toISOString();
+  const reviewStatus = matchType === 'exact' ? 'confirmed' : 'needs_review';
+  db.prepare(`
+    INSERT INTO mentions (
+      publisher, edition, issue_date, page_id, page_label, page_url, article_url,
+      headline, excerpt, match_type, match_reason, confidence, review_status,
+      source_kind, clipping_path, clipping_kind, clipping_reason, clipping_hash,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(publisher, edition, issue_date, page_id) DO UPDATE SET
+      page_label = excluded.page_label,
+      page_url = excluded.page_url,
+      article_url = COALESCE(excluded.article_url, mentions.article_url),
+      headline = COALESCE(excluded.headline, mentions.headline),
+      excerpt = excluded.excerpt,
+      match_type = excluded.match_type,
+      match_reason = excluded.match_reason,
+      confidence = excluded.confidence,
+      review_status = CASE
+        WHEN mentions.review_status IN ('confirmed', 'dismissed') AND excluded.match_type = 'review'
+        THEN mentions.review_status
+        ELSE excluded.review_status
+      END,
+      source_kind = excluded.source_kind,
+      clipping_path = COALESCE(excluded.clipping_path, mentions.clipping_path),
+      clipping_kind = COALESCE(excluded.clipping_kind, mentions.clipping_kind),
+      clipping_reason = COALESCE(excluded.clipping_reason, mentions.clipping_reason),
+      clipping_hash = COALESCE(excluded.clipping_hash, mentions.clipping_hash),
+      updated_at = excluded.updated_at
+  `).run(
+    publisher,
+    edition,
+    issueDate,
+    String(pageId),
+    pageLabel || null,
+    pageUrl,
+    articleUrl || null,
+    headline || null,
+    excerpt || '',
+    matchType,
+    matchReason || null,
+    confidence ?? 1.0,
+    reviewStatus,
+    sourceKind,
+    clippingPath,
+    clippingKind,
+    clippingReason,
+    clippingHash,
+    now,
+    now
+  );
+}
+
+export function updateMentionStatus(id, reviewStatus) {
+  const now = new Date().toISOString();
+  db.prepare(`UPDATE mentions SET review_status = ?, updated_at = ? WHERE id = ?`).run(
+    reviewStatus,
+    now,
+    id
+  );
+}
+
+export function getMentions({ issueDate, reviewStatus, publisher } = {}) {
+  const clauses = [];
+  const params = [];
+  if (issueDate) {
+    clauses.push('issue_date = ?');
+    params.push(issueDate);
+  }
+  if (reviewStatus) {
+    clauses.push('review_status = ?');
+    params.push(reviewStatus);
+  }
+  if (publisher) {
+    clauses.push('publisher = ?');
+    params.push(publisher);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  return db
+    .prepare(`SELECT * FROM mentions ${where} ORDER BY issue_date DESC, publisher ASC, id DESC`)
+    .all(...params);
+}
+
+export function getLatestScanForDate(issueDate) {
+  const scan = db
+    .prepare(`SELECT * FROM scans WHERE issue_date = ? ORDER BY started_at DESC LIMIT 1`)
+    .get(issueDate);
+  if (!scan) return null;
+  const sources = db
+    .prepare(`SELECT * FROM source_runs WHERE scan_id = ? ORDER BY id ASC`)
+    .all(scan.id)
+    .map((s) => ({ ...s, pageIds: JSON.parse(s.page_ids_json || '[]') }));
+  return {
+    ...scan,
+    summary: scan.summary_json ? JSON.parse(scan.summary_json) : null,
+    progress: scan.progress_json ? JSON.parse(scan.progress_json) : null,
+    sources,
+  };
+}
+
+export function getRecentScans(limit = 15) {
+  return db
+    .prepare(`SELECT * FROM scans ORDER BY started_at DESC LIMIT ?`)
+    .all(limit)
+    .map((s) => ({ ...s, summary: s.summary_json ? JSON.parse(s.summary_json) : null }));
+}
+
+export function getOcrCache(imageHash, ocrConfig) {
+  const row = db
+    .prepare(`SELECT ocr_chars, full_text, regions_json FROM ocr_cache WHERE image_hash = ? AND ocr_config = ?`)
+    .get(imageHash, ocrConfig);
+  if (!row) return null;
+  return {
+    fullText: row.full_text,
+    regions: JSON.parse(row.regions_json || '[]'),
+  };
+}
+
+export function setOcrCache(imageHash, ocrConfig, { fullText, regions }) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO ocr_cache (image_hash, ocr_config, ocr_chars, full_text, regions_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(image_hash, ocr_config) DO UPDATE SET
+      ocr_chars = excluded.ocr_chars,
+      full_text = excluded.full_text,
+      regions_json = excluded.regions_json,
+      created_at = excluded.created_at
+  `).run(imageHash, ocrConfig, fullText.length, fullText, JSON.stringify(regions || []), now);
+}
+
+export function listPublications() {
+  return db
+    .prepare(`SELECT * FROM publications ORDER BY id ASC`)
+    .all()
+    .map((p) => ({ ...p, enabled: Boolean(p.enabled), requires_auth: Boolean(p.requires_auth) }));
+}
+
+export function getPublicationById(id) {
+  const p = db.prepare(`SELECT * FROM publications WHERE id = ?`).get(id);
+  return p ? { ...p, enabled: Boolean(p.enabled), requires_auth: Boolean(p.requires_auth) } : null;
+}
+
+export function upsertPublication({
+  publisher,
+  editionName,
+  editionId,
+  editionSlug,
+  sourceUrl,
+  adapterKey,
+  enabled = true,
+  requiresAuth = false,
+  accessStatus = 'unknown',
+}) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO publications (
+      publisher, edition_name, edition_id, edition_slug, source_url, adapter_key,
+      enabled, requires_auth, access_status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(publisher, edition_name, edition_id) DO UPDATE SET
+      edition_slug = COALESCE(excluded.edition_slug, publications.edition_slug),
+      source_url = excluded.source_url,
+      adapter_key = excluded.adapter_key,
+      enabled = excluded.enabled,
+      requires_auth = excluded.requires_auth,
+      access_status = excluded.access_status,
+      updated_at = excluded.updated_at
+  `).run(
+    publisher,
+    editionName,
+    editionId || '',
+    editionSlug || null,
+    sourceUrl,
+    adapterKey,
+    enabled ? 1 : 0,
+    requiresAuth ? 1 : 0,
+    accessStatus,
+    now,
+    now
+  );
+  return db
+    .prepare(`SELECT * FROM publications WHERE publisher = ? AND edition_name = ? AND edition_id = ?`)
+    .get(publisher, editionName, editionId || '');
+}
+
+export function setPublicationEnabled(id, enabled) {
+  const now = new Date().toISOString();
+  db.prepare(`UPDATE publications SET enabled = ?, updated_at = ? WHERE id = ?`).run(
+    enabled ? 1 : 0,
+    now,
+    id
+  );
+  return getPublicationById(id);
+}
+
+export function updatePublicationStatus(id, { accessStatus, lastSuccessfulScan, lastError, requiresAuth } = {}) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE publications SET
+      access_status = COALESCE(?, access_status),
+      last_successful_scan = COALESCE(?, last_successful_scan),
+      last_error = ?,
+      requires_auth = COALESCE(?, requires_auth),
+      updated_at = ?
+    WHERE id = ?
+  `).run(
+    accessStatus ?? null,
+    lastSuccessfulScan ?? null,
+    lastError === undefined ? null : lastError,
+    requiresAuth === undefined ? null : requiresAuth ? 1 : 0,
+    now,
+    id
+  );
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS telegram_deliveries (
+    issue_date TEXT PRIMARY KEY,
+    digest_hash TEXT NOT NULL,
+    message_id TEXT,
+    status TEXT NOT NULL,
+    delivered_at TEXT NOT NULL
+  );
+`);
+
+export function getTelegramDelivery(issueDate) {
+  return db.prepare(`SELECT * FROM telegram_deliveries WHERE issue_date = ?`).get(issueDate) || null;
+}
+
+export function recordTelegramDelivery({ issueDate, digestHash, messageId = null, status = 'sent' }) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO telegram_deliveries (issue_date, digest_hash, message_id, status, delivered_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(issue_date) DO UPDATE SET
+      digest_hash = excluded.digest_hash,
+      message_id = COALESCE(excluded.message_id, telegram_deliveries.message_id),
+      status = excluded.status,
+      delivered_at = excluded.delivered_at
+  `).run(issueDate, digestHash, messageId ? String(messageId) : null, status, now);
+}

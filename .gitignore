@@ -1,0 +1,9 @@
+node_modules/
+data/
+.cache/
+.env
+*.db
+*.db-wal
+*.db-shm
+*-auth.json
+.DS_Store

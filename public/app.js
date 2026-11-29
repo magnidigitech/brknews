@@ -1,0 +1,950 @@
+const dateInput = document.getElementById('issue-date');
+const uploadDateInput = document.getElementById('upload-date');
+const controlsForm = document.getElementById('controls-form');
+const scanNowBtn = document.getElementById('scan-now-btn');
+const liveStatus = document.getElementById('live-status');
+const progressPanel = document.getElementById('scan-progress-panel');
+const progressSpinner = document.getElementById('progress-spinner');
+const progressHeadline = document.getElementById('progress-headline');
+const progressElapsed = document.getElementById('progress-elapsed');
+const progressCounts = document.getElementById('progress-counts');
+const progressBar = document.getElementById('scan-progress-bar');
+const progressPublishers = document.getElementById('progress-publishers');
+const progressRunningView = document.getElementById('progress-running-view');
+const progressCollapsedView = document.getElementById('progress-collapsed-view');
+const progressCollapsedSummary = document.getElementById('progress-collapsed-summary');
+const progressDetailsList = document.getElementById('progress-details-list');
+const uploadForm = document.getElementById('upload-form');
+const uploadResult = document.getElementById('upload-result');
+
+let currentDate = '';
+let pollTimer = null;
+let elapsedTimer = null;
+let activeScanId = null;
+let activeStartedAt = null;
+let latestCatalog = {};
+
+function esc(str) {
+  const div = document.createElement('div');
+  div.textContent = str ?? '';
+  return div.innerHTML;
+}
+
+function setBanner(msg, show = true) {
+  liveStatus.hidden = !show;
+  liveStatus.textContent = msg || '';
+}
+
+// Accessible tab switching
+const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+
+function activateTab(tab) {
+  for (const t of tabs) {
+    const selected = t === tab;
+    t.setAttribute('aria-selected', String(selected));
+    t.toggleAttribute('focusgroupstart', selected);
+  }
+  for (const p of panels) {
+    const active = p.id === tab.dataset.panel;
+    p.hidden = !active;
+    if (active) p.setAttribute('tabindex', '0');
+    else p.removeAttribute('tabindex');
+  }
+}
+
+for (const tab of tabs) {
+  tab.addEventListener('click', () => activateTab(tab));
+  tab.addEventListener('keydown', (e) => {
+    const idx = tabs.indexOf(tab);
+    if (e.key === 'ArrowRight') {
+      const next = tabs[(idx + 1) % tabs.length];
+      next.focus();
+      activateTab(next);
+    } else if (e.key === 'ArrowLeft') {
+      const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+      prev.focus();
+      activateTab(prev);
+    }
+  });
+}
+
+function toTitleCase(str) {
+  return String(str || '')
+    .replace(/_/g, ' ')
+    .trim()
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatSourceLinkLabel(s) {
+  const ed = toTitleCase(s.edition || '');
+  const rawPg = (s.page_label || `Page ${s.page_id || ''}`).trim();
+  const m = /^0*(\d+)\s*:\s*Page$/i.exec(rawPg);
+  const pg = m ? `Page ${m[1]}` : rawPg;
+  return ed ? `${ed} · ${pg}` : pg;
+}
+
+function formatReadableDate(iso) {
+  if (!iso) return '';
+  const d = new Date(`${iso}T00:00:00+05:30`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
+}
+
+function looksGarbledOcr(text) {
+  if (!text) return false;
+  return /[■□▪_=~]{2,}|[^\u0C00-\u0C7F\u0020-\u007E\u2026\n]|\b[a-zA-Z]{1,3}\s+\d{1,2}\b/.test(text);
+}
+
+function highlightMatchedName(rawText) {
+  const safe = esc(rawText || '');
+  return safe.replace(
+    /(భాష్యం\s*రామకృష్ణ|Bhashyam\s+Ramakrishna|ఎంపీ\s*రామకృష్ణ|MP\s+Ramakrishna)/gi,
+    '<mark class="name-highlight">$1</mark>'
+  );
+}
+
+const EXT_ICON = `<svg class="ext-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6.5 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3"/><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5 7.5 8.5"/></svg>`;
+
+function renderMentionCard(m, { showReviewButtons = false } = {}) {
+  const pillClass = m.review_status === 'confirmed' ? 'pill-ok' : 'pill-warn';
+  const pillText = m.review_status === 'confirmed' ? 'Confirmed' : 'Needs Review';
+  const sources = (m.sources && m.sources.length) ? m.sources : [{
+    id: m.id,
+    edition: m.edition,
+    page_id: m.page_id,
+    page_label: m.page_label,
+    page_url: m.page_url,
+    cached_image_url: m.cached_image_url,
+    article_url: m.article_url,
+  }];
+
+  const clippings = (m.clippings && m.clippings.length)
+    ? m.clippings
+    : (m.clipping_url
+        ? [{
+            clipping_url: m.clipping_url,
+            clipping_download_url: m.clipping_download_url || `${m.clipping_url}&download=1`,
+            clipping_kind: m.clipping_kind || 'article',
+            page_url: sources[0]?.page_url || m.page_url,
+            label: formatSourceLinkLabel(sources[0] || m),
+          }]
+        : []);
+
+  const clippingsHtml = clippings.length
+    ? `
+      <div class="clippings-strip">
+        ${clippings
+          .map((c) => {
+            const isMentionCrop = c.clipping_kind === 'mention_crop';
+            return `
+              <div class="clipping-item">
+                <button
+                  type="button"
+                  class="clipping-thumb-btn"
+                  data-clipping-url="${esc(c.clipping_url)}"
+                  data-clipping-download="${esc(c.clipping_download_url)}"
+                  data-clipping-label="${esc(c.label)}"
+                  data-clipping-publisher="${esc(m.publisher)}"
+                  data-clipping-kind="${esc(c.clipping_kind || 'article')}"
+                  data-page-url="${esc(c.page_url || sources[0]?.page_url || '')}"
+                  aria-label="Preview clipping: ${esc(c.label)}"
+                >
+                  <img class="clipping-thumb-img" src="${esc(c.clipping_url)}" alt="${esc(m.publisher)} clipping (${esc(c.label)})" loading="lazy">
+                  <span class="clipping-thumb-meta">
+                    <span class="clipping-thumb-label">${esc(c.label)}</span>
+                    ${isMentionCrop ? '<span class="mention-crop-badge">Mention crop</span>' : '<span class="clipping-zoom-hint">Click to enlarge</span>'}
+                  </span>
+                </button>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `
+    : (m.clipping_unavailable_reasons && m.clipping_unavailable_reasons.length
+        ? `<p class="clipping-unavailable">${esc(m.clipping_unavailable_reasons[0])}</p>`
+        : (m.clipping_reason ? `<p class="clipping-unavailable">${esc(m.clipping_reason)}</p>` : ''));
+
+  const sourceRows = sources
+    .map((s) => {
+      const lbl = formatSourceLinkLabel(s);
+      return `
+        <div class="source-link-row">
+          <a class="source-link-primary" href="${esc(s.page_url)}" target="_blank" rel="noopener noreferrer">${esc(lbl)} · Open original page ${EXT_ICON}</a>
+          <span>
+            ${s.cached_image_url ? `<a class="source-link-secondary" href="${esc(s.cached_image_url)}" target="_blank" rel="noopener noreferrer">Cached page</a>` : ''}
+            ${s.article_url ? ` · <a class="source-link-secondary" href="${esc(s.article_url)}" target="_blank" rel="noopener noreferrer">Article</a>` : ''}
+          </span>
+        </div>
+      `;
+    })
+    .join('');
+
+  const garbled = looksGarbledOcr(m.excerpt);
+
+  return `
+    <article class="mention-card">
+      <div class="mention-meta">
+        <span class="mention-publisher">${esc(m.publisher)}</span>
+        <span class="pill ${pillClass}">${pillText}</span>
+      </div>
+      ${m.headline ? `<h3 class="mention-headline">${esc(m.headline)}</h3>` : ''}
+      ${clippingsHtml}
+      <div class="excerpt-wrap">
+        ${garbled ? `<div class="ocr-badge-row"><span class="ocr-label">OCR excerpt</span><span>Verify on original page</span></div>` : ''}
+        <p class="mention-excerpt">${highlightMatchedName(m.excerpt || '')}</p>
+      </div>
+      <div class="source-links-list">
+        ${sourceRows}
+      </div>
+      ${showReviewButtons ? `
+        <div class="mention-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-review-id="${m.id}" data-action="confirm">Confirm</button>
+          <button type="button" class="btn btn-danger btn-sm" data-review-id="${m.id}" data-action="dismiss">Dismiss</button>
+        </div>
+      ` : ''}
+    </article>
+  `;
+}
+
+function formatElapsed(startedAt, finishedAt) {
+  if (!startedAt) return '';
+  const startMs = Date.parse(startedAt);
+  const endMs = finishedAt ? Date.parse(finishedAt) : Date.now();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) return '';
+  const totalSec = Math.max(0, Math.floor((endMs - startMs) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) return `Time elapsed: ${hrs}h ${mins}m ${secs}s`;
+  if (mins > 0) return `Time elapsed: ${mins}m ${secs}s`;
+  return `Time elapsed: ${secs}s`;
+}
+
+function updateElapsedDisplay(startedAt, finishedAt) {
+  if (!progressElapsed) return;
+  progressElapsed.textContent = formatElapsed(startedAt, finishedAt);
+}
+
+function startElapsedTicker(startedAt) {
+  activeStartedAt = startedAt;
+  if (elapsedTimer) clearInterval(elapsedTimer);
+  updateElapsedDisplay(startedAt, null);
+  if (startedAt) {
+    elapsedTimer = setInterval(() => updateElapsedDisplay(activeStartedAt, null), 1000);
+  }
+}
+
+function stopElapsedTicker() {
+  if (elapsedTimer) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = null;
+  }
+  activeStartedAt = null;
+}
+
+function formatDurationCompact(startedAt, finishedAt) {
+  if (!startedAt) return '';
+  const startMs = Date.parse(startedAt);
+  const endMs = finishedAt ? Date.parse(finishedAt) : Date.now();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) return '';
+  const totalSec = Math.max(0, Math.floor((endMs - startMs) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}
+
+function formatPublisherLiveLine(name, info) {
+  // Show each page count once (avoid repeating X/Y on both left and right)
+  const msg = info.message || info.status || '';
+  if (info.status === 'pending') return `<span><strong>${esc(name)}</strong>: Waiting…</span>`;
+  if (info.status === 'discovering') return `<span><strong>${esc(name)}</strong>: Finding pages…</span>`;
+  if (info.status === 'access_required') return `<span><strong>${esc(name)}</strong>: Sign-in required</span>`;
+  return `<span><strong>${esc(name)}</strong>: ${esc(msg)}</span>`;
+}
+
+function renderProgressPanel(scanInfo) {
+  if (!scanInfo || !scanInfo.progress) {
+    progressPanel.hidden = true;
+    stopElapsedTicker();
+    return;
+  }
+  const p = scanInfo.progress;
+  const isRunning = scanInfo.status === 'running' || p.phase === 'discovering' || p.phase === 'scanning';
+  const startedAt = p.startedAt || scanInfo.started_at || scanInfo.startedAt;
+  const finishedAt = isRunning ? null : (p.finishedAt || scanInfo.finished_at || p.updatedAt);
+
+  progressPanel.hidden = false;
+  const entries = Object.entries(p.publishers || {});
+
+  if (isRunning) {
+    progressRunningView.hidden = false;
+    progressCollapsedView.hidden = true;
+    progressSpinner.hidden = false;
+
+    if (startedAt && activeStartedAt !== startedAt) {
+      startElapsedTicker(startedAt);
+    }
+
+    if (p.totalDiscovered === 0) {
+      progressHeadline.textContent = 'Finding pages for today’s editions…';
+      progressCounts.textContent = 'Discovering…';
+      progressBar.removeAttribute('value');
+      progressBar.removeAttribute('max');
+    } else {
+      progressHeadline.textContent = p.headlineMessage || 'Scanning…';
+      const total = p.totalDiscovered || 0;
+      const processed = p.processedPages || 0;
+      progressCounts.textContent = `${processed} of ${total} pages processed`;
+      progressBar.max = total;
+      progressBar.value = Math.min(processed, total);
+    }
+
+    progressPublishers.innerHTML = entries
+      .map(([name, info]) => `<li class="progress-pub-row">${formatPublisherLiveLine(name, info)}</li>`)
+      .join('');
+  } else {
+    stopElapsedTicker();
+    progressRunningView.hidden = true;
+    progressCollapsedView.hidden = false;
+
+    const total = p.totalDiscovered || scanInfo.summary?.totalDiscovered || 0;
+    const scanned = p.scannedPages ?? scanInfo.summary?.totalScanned ?? 0;
+    const failed = p.failedPages ?? scanInfo.summary?.totalFailed ?? 0;
+    const dur = formatDurationCompact(startedAt, finishedAt);
+
+    const parts = [`${scanned} of ${total} pages scanned`];
+    if (failed > 0) parts.push(`${failed} failed`);
+    for (const [name, info] of entries) {
+      if (info.status === 'access_required') parts.push(`${name}: sign-in required`);
+      else if (info.status === 'unavailable') parts.push(`${name}: unavailable`);
+    }
+    if (dur) parts.push(dur);
+
+    progressCollapsedSummary.textContent = parts.join(' · ');
+    progressDetailsList.innerHTML = entries
+      .map(([name, info]) => `<li class="progress-pub-row">${formatPublisherLiveLine(name, info)}</li>`)
+      .join('');
+  }
+}
+
+function stopScanPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function startScanPolling(scanId) {
+  activeScanId = scanId;
+  stopScanPolling();
+
+  const pollOnce = async () => {
+    try {
+      const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      renderProgressPanel(data);
+      const activeForSelected = data.status === 'running' && data.issueDate === currentDate;
+      scanNowBtn.disabled = activeForSelected;
+      scanNowBtn.textContent = activeForSelected ? 'Scanning…' : 'Scan now';
+
+      if (data.status !== 'running') {
+        stopScanPolling();
+        activeScanId = null;
+        await loadDashboard(currentDate);
+      }
+    } catch {
+      // Transient fetch error; next 2s poll will retry
+    }
+  };
+
+  pollOnce();
+  pollTimer = setInterval(pollOnce, 2000);
+}
+
+async function loadDashboard(date) {
+  const q = date ? `?date=${encodeURIComponent(date)}` : '';
+  const res = await fetch(`/api/dashboard${q}`);
+  const data = await res.json();
+
+  currentDate = data.selectedDate;
+  if (!dateInput.value) dateInput.value = data.selectedDate;
+  if (!uploadDateInput.value) uploadDateInput.value = data.selectedDate;
+
+  const dateLabelEl = document.getElementById('coverage-date-label');
+  if (dateLabelEl) dateLabelEl.textContent = formatReadableDate(data.selectedDate);
+
+  document.getElementById('badge-today').textContent = data.todayMentions.length;
+  document.getElementById('badge-review').textContent = data.needsReview.length;
+  document.getElementById('badge-history').textContent = data.history.length;
+
+  // Scanning & live progress state (persists across browser refresh)
+  const activeForSelected = data.isScanning && data.activeScan?.issueDate === currentDate;
+  scanNowBtn.disabled = activeForSelected;
+  scanNowBtn.textContent = activeForSelected ? 'Scanning…' : 'Scan now';
+
+  if (data.isScanning && data.activeScan?.scanId) {
+    renderProgressPanel({
+      scanId: data.activeScan.scanId,
+      issueDate: data.activeScan.issueDate,
+      status: 'running',
+      progress: data.activeScan.progress,
+    });
+    if (!pollTimer || activeScanId !== data.activeScan.scanId) {
+      startScanPolling(data.activeScan.scanId);
+    }
+  } else if (data.scanStatus?.progress) {
+    renderProgressPanel({
+      scanId: data.scanStatus.id,
+      issueDate: data.scanStatus.issue_date,
+      status: data.scanStatus.status,
+      progress: data.scanStatus.progress,
+    });
+  } else {
+    progressPanel.hidden = true;
+  }
+
+  // Today's mentions
+  const emptyEl = document.getElementById('today-empty-state');
+  const todayList = document.getElementById('today-mentions-list');
+  if (data.todayMentions.length === 0 && data.emptyState) {
+    const cls = data.emptyState.kind === 'partial' ? 'empty-box partial' : 'empty-box';
+    emptyEl.innerHTML = `<div class="${cls}"><h3>${esc(data.emptyState.title)}</h3><p>${esc(data.emptyState.detail)}</p></div>`;
+    todayList.innerHTML = '';
+  } else {
+    emptyEl.innerHTML = '';
+    todayList.innerHTML = data.todayMentions.map((m) => renderMentionCard(m)).join('');
+  }
+
+  // Needs Review
+  const reviewList = document.getElementById('review-list');
+  reviewList.innerHTML = data.needsReview.length
+    ? data.needsReview.map((m) => renderMentionCard(m, { showReviewButtons: true })).join('')
+    : '<div class="empty-box"><p>No items in the review queue.</p></div>';
+
+  // History table
+  allHistoryItems = data.history || [];
+  populateHistoryPaperFilter(allHistoryItems, data.publications || []);
+  renderHistoryTable();
+
+  // Source status
+  const srcList = document.getElementById('source-status-list');
+  if (data.scanStatus?.sources?.length) {
+    srcList.innerHTML = data.scanStatus.sources
+      .map((s) => {
+        const pill =
+          s.status === 'ok' ? 'pill-ok' : s.status === 'access_required' || s.status === 'partial' ? 'pill-warn' : 'pill-err';
+        const idsText = (s.pageIds || []).map((p) => `${p.pageId} (${p.pageLabel})`).join(', ');
+        const matchedPub = (data.publications || []).find((p) => p.publisher === s.publisher);
+        const signInBtn =
+          s.status === 'access_required' && matchedPub
+            ? `<div class="pub-actions"><button type="button" class="btn btn-primary btn-sm" data-pub-action="login" data-pub-id="${matchedPub.id}">Sign in to ${esc(s.publisher)}</button><button type="button" class="btn btn-secondary btn-sm" data-pub-action="check" data-pub-id="${matchedPub.id}">Check connection</button></div>`
+            : '';
+        return `
+        <div class="source-card">
+          <div class="source-card-head">
+            <strong>${esc(s.publisher)} — ${esc(s.edition)}</strong>
+            <span class="pill ${pill}">${esc(s.status === 'access_required' ? 'Sign-in required' : s.status)}</span>
+          </div>
+          <div>${esc(s.message || '')}</div>
+          <div>Discovered: <strong>${s.pages_discovered}</strong> · Scanned: <strong>${s.pages_scanned}</strong> · Failed: <strong>${s.pages_failed}</strong></div>
+          ${s.sample_url ? `<div><a href="${esc(s.sample_url)}" target="_blank" rel="noopener noreferrer">Sample verified page</a></div>` : ''}
+          ${idsText ? `<div class="source-ids">Page IDs: ${esc(idsText)}</div>` : ''}
+          ${signInBtn}
+        </div>
+      `;
+      })
+      .join('');
+  } else {
+    srcList.innerHTML = `<div class="empty-box"><p>No scan run recorded for ${esc(currentDate)} yet.</p></div>`;
+  }
+
+  // Publications tab
+  latestCatalog = data.catalog || {};
+  renderCatalogEditions();
+  renderPublications(data.publications || []);
+
+  // Recent scans
+  const recentEl = document.getElementById('recent-scans-list');
+  recentEl.innerHTML = data.recentScans.length
+    ? data.recentScans
+        .map(
+          (r) => `
+      <div class="recent-scan-row">
+        <span><strong>${esc(r.issue_date)}</strong> (${esc(r.trigger_type)})</span>
+        <span>${esc(r.status)} · ${r.summary?.totalScanned ?? 0}/${r.summary?.totalDiscovered ?? 0} pages</span>
+      </div>
+    `
+        )
+        .join('')
+    : '<p>No scan history yet.</p>';
+
+  // Daily digest
+  const digestEl = document.getElementById('digest-markdown');
+  if (digestEl && data.digest) {
+    digestEl.textContent = data.digest.markdown;
+  }
+}
+
+document.getElementById('copy-digest-btn')?.addEventListener('click', async () => {
+  const txt = document.getElementById('digest-markdown')?.textContent || '';
+  if (txt && navigator.clipboard) {
+    await navigator.clipboard.writeText(txt);
+    setBanner('Daily digest copied to clipboard.', true);
+    setTimeout(() => setBanner('', false), 2500);
+  }
+});
+
+function formatPubStatus(status) {
+  if (status === 'ok') return { text: 'Connected / OK', cls: 'pill-ok' };
+  if (status === 'sign_in_required') return { text: 'Sign-in required', cls: 'pill-warn' };
+  if (status === 'adapter_needed') return { text: 'Adapter needed', cls: 'pill-warn' };
+  if (status === 'unavailable') return { text: 'Unavailable', cls: 'pill-err' };
+  return { text: status || 'Unknown', cls: 'pill-warn' };
+}
+
+function renderPublications(pubs) {
+  const listEl = document.getElementById('publications-list');
+  if (!listEl) return;
+  listEl.innerHTML = pubs
+    .map((p) => {
+      const st = formatPubStatus(p.access_status);
+      const lastScan = p.last_successful_scan ? new Date(p.last_successful_scan).toLocaleString() : 'Never';
+      const isUnsupported = p.adapter_key === 'unsupported';
+
+      let authControls = '';
+      if (!isUnsupported && (p.requires_auth || p.access_status === 'sign_in_required')) {
+        if (p.access_status === 'ok') {
+          authControls = `
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="check" data-pub-id="${p.id}">Check connection</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="login" data-pub-id="${p.id}">Reconnect</button>
+            <button type="button" class="btn btn-danger btn-sm" data-pub-action="disconnect" data-pub-id="${p.id}">Disconnect</button>
+          `;
+        } else {
+          authControls = `
+            <button type="button" class="btn btn-primary btn-sm" data-pub-action="login" data-pub-id="${p.id}">Sign in to ${esc(p.publisher)}</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="check" data-pub-id="${p.id}">Check connection</button>
+          `;
+        }
+      }
+
+      const testOrUploadBtn = isUnsupported
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-pub-action="go-upload" data-pub-id="${p.id}">Manual PDF / Image Upload</button>`
+        : `<button type="button" class="btn btn-secondary btn-sm" data-pub-action="test-scan" data-pub-id="${p.id}">Test scan</button>`;
+
+      return `
+        <div class="source-card">
+          <div class="source-card-head">
+            <div>
+              <strong>${esc(p.publisher)}</strong> · ${esc(p.edition_name)}
+              ${p.edition_id ? `<small style="color:var(--muted)">(eid=${esc(p.edition_id)})</small>` : ''}
+            </div>
+            <div>
+              <span class="pill ${p.enabled ? 'pill-ok' : 'pill-warn'}">${p.enabled ? 'Enabled' : 'Disabled'}</span>
+              <span class="pill ${st.cls}">${esc(st.text)}</span>
+            </div>
+          </div>
+          <div style="font-size:0.88rem; color:var(--muted);">
+            Last successful scan: <strong>${esc(lastScan)}</strong>
+            ${p.last_error ? ` · ${esc(p.last_error)}` : ''}
+          </div>
+          <div class="pub-actions">
+            ${!isUnsupported ? `<button type="button" class="btn btn-secondary btn-sm" data-pub-action="toggle" data-pub-id="${p.id}" data-enabled="${p.enabled}">${p.enabled ? 'Disable' : 'Enable'}</button>` : ''}
+            ${testOrUploadBtn}
+            ${authControls}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function setPubStatusMsg(msg) {
+  const el = document.getElementById('pub-status-msg');
+  if (!el) return;
+  el.hidden = !msg;
+  el.textContent = msg || '';
+}
+
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-pub-action]');
+  if (!btn) return;
+  const action = btn.dataset.pubAction;
+  const id = btn.dataset.pubId;
+
+  if (action === 'go-upload') {
+    activateTab(document.getElementById('tab-status'));
+    document.getElementById('upload-file')?.focus();
+    return;
+  }
+
+  btn.disabled = true;
+  try {
+    if (action === 'toggle') {
+      const enabled = btn.dataset.enabled !== 'true';
+      await fetch(`/api/publications/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      setPubStatusMsg(`Edition ${enabled ? 'enabled' : 'disabled'}.`);
+      await loadDashboard(currentDate);
+    } else if (action === 'test-scan') {
+      const res = await fetch(`/api/publications/${id}/test-scan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: dateInput.value || currentDate }),
+      });
+      const payload = await res.json();
+      if (res.status === 202 && payload.scanId) {
+        setPubStatusMsg('Started edition test scan…');
+        startScanPolling(payload.scanId);
+      } else {
+        setPubStatusMsg(payload.error || 'Could not start test scan.');
+      }
+    } else if (action === 'login') {
+      setPubStatusMsg('Opening dedicated Chrome window for publisher sign-in… Complete sign-in there, then click "Check connection".');
+      const res = await fetch(`/api/publications/${id}/auth/login`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) setPubStatusMsg(`Error: ${data.error}`);
+    } else if (action === 'check') {
+      setPubStatusMsg('Checking connection and discovering pages…');
+      const res = await fetch(`/api/publications/${id}/auth/check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: dateInput.value || currentDate }),
+      });
+      const data = await res.json();
+      setPubStatusMsg(data.message || data.error || 'Checked connection.');
+      await loadDashboard(currentDate);
+    } else if (action === 'disconnect') {
+      await fetch(`/api/publications/${id}/auth/disconnect`, { method: 'POST' });
+      setPubStatusMsg('Disconnected publisher session.');
+      await loadDashboard(currentDate);
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// Add Publication dialog
+const addPubDialog = document.getElementById('add-pub-dialog');
+const addPubForm = document.getElementById('add-pub-form');
+const addPubSelect = document.getElementById('add-pub-select');
+const addPubFeedback = document.getElementById('add-pub-feedback');
+
+function renderCatalogEditions() {
+  const container = document.getElementById('add-pub-editions');
+  if (!container || !addPubSelect) return;
+  const cat = latestCatalog[addPubSelect.value];
+  if (!cat) return;
+  container.innerHTML = cat.editions
+    .map(
+      (ed) => `
+      <label>
+        <input type="checkbox" name="editionIds" value="${esc(ed.editionId)}">
+        <span>${esc(ed.editionName)} <small style="color:var(--muted)">(eid=${esc(ed.editionId)})</small></span>
+      </label>
+    `
+    )
+    .join('');
+}
+
+addPubSelect?.addEventListener('change', renderCatalogEditions);
+
+addPubForm?.addEventListener('change', (e) => {
+  if (e.target.name === 'addMode') {
+    const isUrl = e.target.value === 'url';
+    document.getElementById('add-mode-catalog').hidden = isUrl;
+    document.getElementById('add-mode-url').hidden = !isUrl;
+  }
+});
+
+// Fallback for browsers without Invoker Commands
+if (!('commandForElement' in HTMLButtonElement.prototype)) {
+  document.getElementById('open-add-pub-btn')?.addEventListener('click', () => {
+    addPubDialog?.showModal();
+  });
+}
+
+document.getElementById('close-add-pub-btn')?.addEventListener('click', () => {
+  addPubDialog?.close();
+});
+
+addPubForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const submitBtn = document.getElementById('submit-add-pub-btn');
+  submitBtn.disabled = true;
+  addPubFeedback.textContent = 'Validating…';
+  try {
+    const fd = new FormData(addPubForm);
+    const mode = fd.get('addMode');
+    const body =
+      mode === 'url'
+        ? { mode: 'url', url: fd.get('url') }
+        : { mode: 'catalog', publisherKey: fd.get('publisherKey'), editionIds: fd.getAll('editionIds') };
+
+    const res = await fetch('/api/publications', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      addPubFeedback.textContent = `Error: ${data.error || 'Failed to add publication'}`;
+    } else {
+      addPubFeedback.textContent = data.message || 'Added.';
+      await loadDashboard(currentDate);
+      setTimeout(() => {
+        addPubDialog?.close();
+        addPubFeedback.textContent = '';
+      }, 900);
+    }
+  } catch (err) {
+    addPubFeedback.textContent = `Error: ${err.message}`;
+  } finally {
+    submitBtn.disabled = false;
+  }
+});
+
+controlsForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateInput.value)) {
+    loadDashboard(dateInput.value);
+  }
+});
+
+dateInput.addEventListener('change', () => {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateInput.value) && dateInput.value !== currentDate) {
+    loadDashboard(dateInput.value);
+  }
+});
+
+scanNowBtn.addEventListener('click', async () => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateInput.value) ? dateInput.value : currentDate;
+  if (date && date !== currentDate) {
+    await loadDashboard(date);
+  }
+  scanNowBtn.disabled = true;
+  scanNowBtn.textContent = 'Starting…';
+  const res = await fetch('/api/scan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ date }),
+  });
+  const payload = await res.json();
+  if (res.status === 202 && payload.scanId) {
+    startScanPolling(payload.scanId);
+  } else if (res.status === 409 && payload.activeScan?.scanId) {
+    if (payload.activeScan.issueDate === date) {
+      startScanPolling(payload.activeScan.scanId);
+    } else {
+      scanNowBtn.disabled = false;
+      scanNowBtn.textContent = 'Scan now';
+      const msg = `A scan for ${payload.activeScan.issueDate} is still running. Please wait for it to finish before scanning ${date}.`;
+      if (progressHeadline) progressHeadline.textContent = msg;
+      if (progressSection) progressSection.hidden = false;
+    }
+  } else {
+    scanNowBtn.disabled = false;
+    scanNowBtn.textContent = 'Scan now';
+  }
+});
+
+document.addEventListener('click', async (e) => {
+  const clipBtn = e.target.closest('[data-clipping-url]');
+  if (clipBtn) {
+    const modal = document.getElementById('clipping-modal');
+    const titleEl = document.getElementById('clipping-modal-title');
+    const subEl = document.getElementById('clipping-modal-sub');
+    const imgEl = document.getElementById('clipping-modal-img');
+    const dlEl = document.getElementById('clipping-modal-download');
+    const origEl = document.getElementById('clipping-modal-original');
+    const pub = clipBtn.dataset.clippingPublisher || 'Newspaper';
+    const lbl = clipBtn.dataset.clippingLabel || '';
+    const kind = clipBtn.dataset.clippingKind === 'mention_crop' ? ' · Mention crop' : '';
+    if (titleEl) titleEl.textContent = `${pub} clipping`;
+    if (subEl) subEl.textContent = `${lbl}${kind}`;
+    if (imgEl) imgEl.src = clipBtn.dataset.clippingUrl;
+    if (dlEl) dlEl.href = clipBtn.dataset.clippingDownload || clipBtn.dataset.clippingUrl;
+    if (origEl) {
+      origEl.href = clipBtn.dataset.pageUrl || '#';
+      origEl.hidden = !clipBtn.dataset.pageUrl;
+    }
+    modal?.showModal();
+    return;
+  }
+
+  const btn = e.target.closest('[data-review-id]');
+  if (!btn) return;
+  const id = btn.dataset.reviewId;
+  const action = btn.dataset.action;
+  btn.disabled = true;
+  await fetch(`/api/mentions/${id}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  });
+  await loadDashboard(currentDate);
+});
+
+document.getElementById('close-clipping-modal-btn')?.addEventListener('click', () => {
+  document.getElementById('clipping-modal')?.close();
+});
+document.getElementById('clipping-modal')?.addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close();
+});
+
+uploadForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const submitBtn = document.getElementById('upload-submit-btn');
+  submitBtn.disabled = true;
+  uploadResult.textContent = 'Running OCR on uploaded file…';
+  try {
+    const fd = new FormData(uploadForm);
+    const res = await fetch('/api/upload', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) {
+      uploadResult.textContent = `Error: ${data.error || 'Upload failed'}`;
+    } else {
+      const matched = data.results.filter((r) => r.matched).length;
+      uploadResult.textContent = `Scanned ${data.results.length} page(s). ${matched} match(es) found.`;
+      await loadDashboard(data.issueDate);
+    }
+  } catch (err) {
+    uploadResult.textContent = `Error: ${err.message}`;
+  } finally {
+    submitBtn.disabled = false;
+  }
+});
+
+let allHistoryItems = [];
+
+function populateHistoryPaperFilter(historyItems, publications) {
+  const select = document.getElementById('history-paper-filter');
+  if (!select) return;
+  const current = select.value;
+  const papers = [...new Set([
+    ...historyItems.map((m) => m.publisher),
+    ...publications.map((p) => p.publisher),
+  ].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  select.innerHTML = `<option value="">All papers</option>${papers.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('')}`;
+  if (current && papers.includes(current)) {
+    select.value = current;
+  }
+}
+
+function renderHistoryTable() {
+  const tbody = document.getElementById('history-tbody');
+  if (!tbody) return;
+  const fromDate = document.getElementById('history-from-date')?.value || '';
+  const toDate = document.getElementById('history-to-date')?.value || '';
+  const paper = document.getElementById('history-paper-filter')?.value || '';
+  const countEl = document.getElementById('history-filter-count');
+
+  const filtered = allHistoryItems.filter((m) => {
+    if (fromDate && m.issue_date < fromDate) return false;
+    if (toDate && m.issue_date > toDate) return false;
+    if (paper && m.publisher !== paper) return false;
+    return true;
+  });
+
+  if (countEl) {
+    countEl.textContent = allHistoryItems.length
+      ? `Showing ${filtered.length} of ${allHistoryItems.length}`
+      : '';
+  }
+
+  tbody.innerHTML = filtered.length
+    ? filtered
+        .map((m) => {
+          const sources = (m.sources && m.sources.length) ? m.sources : [{
+            edition: m.edition,
+            page_id: m.page_id,
+            page_label: m.page_label,
+            page_url: m.page_url,
+            cached_image_url: m.cached_image_url,
+            article_url: m.article_url,
+          }];
+          const edBadges = sources
+            .map((s) => `<span class="history-edition-pill">${esc(formatSourceLinkLabel(s))}</span>`)
+            .join('');
+          const firstClip = (m.clippings && m.clippings[0]) || (m.clipping_url ? {
+            clipping_url: m.clipping_url,
+            clipping_download_url: m.clipping_download_url || `${m.clipping_url}&download=1`,
+            clipping_kind: m.clipping_kind || 'article',
+            page_url: sources[0]?.page_url || m.page_url,
+            label: formatSourceLinkLabel(sources[0] || m),
+          } : null);
+          const clipBtnHtml = firstClip
+            ? `<button type="button" class="history-clip-btn"
+                data-clipping-url="${esc(firstClip.clipping_url)}"
+                data-clipping-download="${esc(firstClip.clipping_download_url)}"
+                data-clipping-label="${esc(firstClip.label)}"
+                data-clipping-publisher="${esc(m.publisher)}"
+                data-clipping-kind="${esc(firstClip.clipping_kind || 'article')}"
+                data-page-url="${esc(firstClip.page_url || sources[0]?.page_url || '')}">
+                <img src="${esc(firstClip.clipping_url)}" alt="${esc(m.publisher)} clipping" loading="lazy">
+                <span>View clipping</span>
+              </button>`
+            : '';
+          const linksHtml = sources
+            .map((s) => {
+              const lbl = formatSourceLinkLabel(s);
+              return `
+                <div class="history-source-row">
+                  <a class="source-link-primary" href="${esc(s.page_url)}" target="_blank" rel="noopener noreferrer">${esc(lbl)} ${EXT_ICON}</a>
+                  ${s.cached_image_url ? `<a class="source-link-secondary" href="${esc(s.cached_image_url)}" target="_blank" rel="noopener noreferrer">Cached page</a>` : ''}
+                  ${s.article_url ? `<a class="source-link-secondary" href="${esc(s.article_url)}" target="_blank" rel="noopener noreferrer">Article</a>` : ''}
+                </div>
+              `;
+            })
+            .join('');
+          const garbled = looksGarbledOcr(m.excerpt);
+          return `
+      <tr class="history-row">
+        <td class="history-date-cell" data-label="Issue Date">
+          <span class="history-date-main">${esc(formatReadableDate(m.issue_date))}</span>
+          <span class="history-date-iso">${esc(m.issue_date)}</span>
+        </td>
+        <td class="history-pub-cell" data-label="Newspaper">
+          <strong class="history-pub-name">${esc(m.publisher)}</strong>
+          <div class="history-editions">${edBadges}</div>
+        </td>
+        <td class="history-story-cell" data-label="Story">
+          ${m.headline ? `<div class="history-headline">${esc(m.headline)}</div>` : ''}
+          ${garbled ? `<span class="ocr-label" style="margin-bottom:4px;display:inline-block;">OCR excerpt</span>` : ''}
+          <p class="history-excerpt">${highlightMatchedName(m.excerpt || '')}</p>
+        </td>
+        <td class="history-links-cell" data-label="Clipping & Sources">
+          ${clipBtnHtml}
+          <div class="history-sources-list">${linksHtml}</div>
+        </td>
+      </tr>
+    `;
+        })
+        .join('')
+    : `<tr><td colspan="4">${allHistoryItems.length ? 'No mentions match the selected filters.' : 'No confirmed mentions recorded yet.'}</td></tr>`;
+}
+
+document.getElementById('history-from-date')?.addEventListener('change', renderHistoryTable);
+document.getElementById('history-to-date')?.addEventListener('change', renderHistoryTable);
+document.getElementById('history-paper-filter')?.addEventListener('change', renderHistoryTable);
+document.getElementById('history-filter-clear')?.addEventListener('click', () => {
+  const f = document.getElementById('history-from-date');
+  const t = document.getElementById('history-to-date');
+  const p = document.getElementById('history-paper-filter');
+  if (f) f.value = '';
+  if (t) t.value = '';
+  if (p) p.value = '';
+  renderHistoryTable();
+});
+
+// Default to 2026-11-28 if no scan exists for today, or load today
+loadDashboard();

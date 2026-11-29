@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -197,9 +198,11 @@ export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layere
  * Bounded concurrency worker pool helper.
  */
 export async function mapWithPool(items, concurrency, workerFn) {
+  const defaultLimit = Number(process.env.OCR_CONCURRENCY || 0) || Math.min(4, Math.max(2, os.cpus().length));
+  const effectiveConcurrency = Math.min(concurrency || defaultLimit, defaultLimit);
   const results = new Array(items.length);
   let nextIdx = 0;
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+  const workers = Array.from({ length: Math.min(effectiveConcurrency, items.length) }, async () => {
     while (true) {
       const i = nextIdx++;
       if (i >= items.length) break;

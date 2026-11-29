@@ -19,14 +19,19 @@ export async function scanSakshi(isoDate, { onPageResult, onEvent, bypassCache =
 
   const authPath = getAuthFilePath('sakshi');
   const hasAuthFile = fs.existsSync(authPath);
-  const browser = await getSharedBrowser();
-  const contextOptions = { viewport: { width: 1280, height: 800 } };
-  if (hasAuthFile) {
-    contextOptions.storageState = authPath;
-  }
-  const context = await browser.newContext(contextOptions);
-
+  let browser;
+  let context;
   try {
+    browser = await getSharedBrowser();
+    const contextOptions = {
+      viewport: { width: 1280, height: 800 },
+      userAgent:
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    };
+    if (hasAuthFile) {
+      contextOptions.storageState = authPath;
+    }
+    context = await browser.newContext(contextOptions);
 
     if (process.env.SAKSHI_COOKIE) {
       const cookies = process.env.SAKSHI_COOKIE.split(';')
@@ -303,11 +308,22 @@ export async function scanSakshi(isoDate, { onPageResult, onEvent, bypassCache =
       sampleUrl: pages[0] ? buildPageUrl(slashDate, pages[0].pageId, editionId, editionSlug) : null,
     };
   } catch (err) {
+    const message = `Sakshi (${editionName}) unavailable: ${err.message}`;
+    onEvent?.({
+      type: 'source_done',
+      publisher: PUBLISHER,
+      edition: editionName,
+      status: 'unavailable',
+      message,
+      pagesDiscovered: 0,
+      pagesScanned: 0,
+      pagesFailed: 0,
+    });
     return {
       publisher: PUBLISHER,
-      edition: DEFAULT_EDITION,
+      edition: editionName,
       status: 'unavailable',
-      message: `Sakshi error: ${err.message}`,
+      message,
       pagesDiscovered: 0,
       pagesScanned: 0,
       pagesFailed: 0,
@@ -315,6 +331,6 @@ export async function scanSakshi(isoDate, { onPageResult, onEvent, bypassCache =
       sampleUrl: null,
     };
   } finally {
-    await context.close();
+    await context?.close();
   }
 }

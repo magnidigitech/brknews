@@ -7,7 +7,8 @@ services:
     user: "1000:1000"
     shm_size: "1gb"
     env_file:
-      - .env
+      - path: .env
+        required: false
     ports:
       - "127.0.0.1:3080:3080"
     volumes:

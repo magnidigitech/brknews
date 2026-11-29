@@ -10,25 +10,52 @@ function buildPageUrl(slashDate, pageId, editionId = EDITION_ID) {
   return `https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${editionId}&pid=${pageId}`;
 }
 
-async function fetchGetAllPagesViaBrowser(slashDate, editionId, apiUrl) {
+async function fetchGetAllPagesViaBrowser(isoDate, slashDate, editionId, defaultEditionName, apiUrl) {
   const browser = await getSharedBrowser();
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    userAgent:
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    extraHTTPHeaders: { 'Accept-Language': 'en-US,en;q=0.9,te;q=0.8' },
+  });
   try {
     const page = await context.newPage();
-    await page.goto(`https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${editionId}`, {
+    let capturedJson = null;
+    page.on('response', async (resp) => {
+      if (resp.url().includes('GetAllpages') && resp.status() === 200) {
+        try {
+          const j = await resp.json();
+          if (Array.isArray(j) && j.length > 0) capturedJson = j;
+        } catch {}
+      }
+    });
+
+    const navResp = await page.goto(`https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${editionId}`, {
       waitUntil: 'domcontentloaded',
       timeout: 35000,
     });
-    await page.waitForTimeout(1500);
-    const data = await page.evaluate(async (url) => {
-      const r = await fetch(url, { credentials: 'include' });
-      if (!r.ok) throw new Error(`Browser fetch HTTP ${r.status}`);
-      return r.json();
-    }, apiUrl);
-    if (!Array.isArray(data) || data.length === 0) {
-      throw new Error('Empty page list returned via browser');
+    if (navResp && navResp.status() === 403) {
+      throw new Error('Eenadu CloudFront WAF blocked VPS IP (HTTP 403)');
     }
-    return data;
+
+    await page
+      .waitForFunction(() => document.querySelectorAll('select#myPageList option').length > 0, { timeout: 15000 })
+      .catch(() => {});
+
+    if (capturedJson) return capturedJson;
+
+    const data = await page
+      .evaluate(async (url) => {
+        const r = await fetch(url, { credentials: 'include' });
+        if (!r.ok) return null;
+        return r.json();
+      }, apiUrl)
+      .catch(() => null);
+
+    if (Array.isArray(data) && data.length > 0) return data;
+
+    // Final fallback: read DOM page list directly
+    return await discoverPagesBrowserFallback(isoDate, editionId, defaultEditionName);
   } finally {
     await context.close();
   }
@@ -64,7 +91,11 @@ async function discoverPages(isoDate, editionId = EDITION_ID, defaultEditionName
     );
   } catch (err) {
     if (/HTTP 403/i.test(err.message)) {
-      pages = await fetchGetAllPagesViaBrowser(slashDate, editionId, apiUrl);
+      const fallback = await fetchGetAllPagesViaBrowser(isoDate, slashDate, editionId, defaultEditionName, apiUrl);
+      if (fallback.length > 0 && fallback[0].pageId && !fallback[0].PageId) {
+        return fallback;
+      }
+      pages = fallback;
     } else {
       throw err;
     }

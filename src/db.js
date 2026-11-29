@@ -167,12 +167,12 @@ if (pubCount === 0) {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const additional = [
-    ['Visalaandhra', 'Guntur', '12', 'Guntur', 'https://epaper.visalaandhra.com/Guntur?eid=12&device=desktop&view=3', 'visalaandhra', 0, 0, 'unknown'],
-    ['Surya', 'Andhra Pradesh', '8', 'andhra-pradesh', 'https://www.suryaepaper.com/category/8/andhra-pradesh', 'surya', 0, 0, 'unknown'],
-    ['Vaartha', 'Guntur Main', '15', 'guntur-main', 'https://epaper.vaartha.com/category/15/guntur-main', 'vaartha', 0, 0, 'unknown'],
-    ['Prajasakti', 'Guntur', 'guntur-57', 'guntur-57', 'https://epaper.prajasakti.com/supplement/guntur-57', 'prajasakti', 0, 0, 'unknown'],
-    ['Andhra Prabha', 'Guntur Main', 'Andhra Pradesh Mains', 'Guntur Main', 'https://epaper.prabhanews.com/viewer/?section=Andhra+Pradesh+Mains&edition=Guntur+Main&page=1', 'prabhanews', 0, 0, 'unknown'],
-    ['Andhra Prabha', 'Guntur', 'Andhra Pradesh Districts', 'Guntur', 'https://epaper.prabhanews.com/viewer/?section=Andhra+Pradesh+Districts&edition=Guntur&page=1', 'prabhanews', 0, 0, 'unknown'],
+    ['Visalaandhra', 'Guntur', '12', 'Guntur', 'https://epaper.visalaandhra.com/Guntur?eid=12&device=desktop&view=3', 'visalaandhra', 1, 0, 'ok'],
+    ['Surya', 'Andhra Pradesh', '8', 'andhra-pradesh', 'https://www.suryaepaper.com/category/8/andhra-pradesh', 'surya', 1, 0, 'ok'],
+    ['Vaartha', 'Guntur Main', '15', 'guntur-main', 'https://epaper.vaartha.com/category/15/guntur-main', 'vaartha', 1, 0, 'ok'],
+    ['Prajasakti', 'Guntur', 'guntur-57', 'guntur-57', 'https://epaper.prajasakti.com/supplement/guntur-57', 'prajasakti', 1, 0, 'ok'],
+    ['Andhra Prabha', 'Guntur Main', 'Andhra Pradesh Mains', 'Guntur Main', 'https://epaper.prabhanews.com/viewer/?section=Andhra+Pradesh+Mains&edition=Guntur+Main&page=1', 'prabhanews', 1, 0, 'ok'],
+    ['Andhra Prabha', 'Guntur', 'Andhra Pradesh Districts', 'Guntur', 'https://epaper.prabhanews.com/viewer/?section=Andhra+Pradesh+Districts&edition=Guntur&page=1', 'prabhanews', 1, 0, 'ok'],
   ];
   for (const row of additional) {
     insIgnore.run(...row, now, now);

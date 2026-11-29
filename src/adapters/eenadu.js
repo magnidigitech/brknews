@@ -10,6 +10,30 @@ function buildPageUrl(slashDate, pageId, editionId = EDITION_ID) {
   return `https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${editionId}&pid=${pageId}`;
 }
 
+async function fetchGetAllPagesViaBrowser(slashDate, editionId, apiUrl) {
+  const browser = await getSharedBrowser();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${editionId}`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 35000,
+    });
+    await page.waitForTimeout(1500);
+    const data = await page.evaluate(async (url) => {
+      const r = await fetch(url, { credentials: 'include' });
+      if (!r.ok) throw new Error(`Browser fetch HTTP ${r.status}`);
+      return r.json();
+    }, apiUrl);
+    if (!Array.isArray(data) || data.length === 0) {
+      throw new Error('Empty page list returned via browser');
+    }
+    return data;
+  } finally {
+    await context.close();
+  }
+}
+
 /**
  * Discover pages for an Eenadu edition and verify date & edition.
  */
@@ -17,24 +41,34 @@ async function discoverPages(isoDate, editionId = EDITION_ID, defaultEditionName
   const slashDate = toSlashDate(isoDate);
   const apiUrl = `https://epaper.eenadu.net/Home/GetAllpages?editionid=${editionId}&editiondate=${encodeURIComponent(slashDate)}&IsMag=0`;
 
-  const pages = await withRetries(
-    async () => {
-      const res = await fetch(apiUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
-          Referer: `https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${editionId}`,
-        },
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (!Array.isArray(data) || data.length === 0) {
-        throw new Error('Empty page list returned');
-      }
-      return data;
-    },
-    { maxAttempts: 3, label: 'Eenadu GetAllpages' }
-  );
+  let pages;
+  try {
+    pages = await withRetries(
+      async () => {
+        const res = await fetch(apiUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+            Accept: 'application/json, text/javascript, */*; q=0.01',
+            Referer: `https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${editionId}`,
+          },
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!Array.isArray(data) || data.length === 0) {
+          throw new Error('Empty page list returned');
+        }
+        return data;
+      },
+      { maxAttempts: 2, label: 'Eenadu GetAllpages' }
+    );
+  } catch (err) {
+    if (/HTTP 403/i.test(err.message)) {
+      pages = await fetchGetAllPagesViaBrowser(slashDate, editionId, apiUrl);
+    } else {
+      throw err;
+    }
+  }
 
   // Verify requested date & edition in the returned payload
   const verified = pages.filter(

@@ -91,7 +91,7 @@ export async function openPublisherLoginWindow(pub) {
   }
 
   const browser = await chromium.launch({
-    executablePath: CHROME_PATH,
+    ...(CHROME_PATH ? { executablePath: CHROME_PATH } : {}),
     headless: false,
     args: ['--no-sandbox'],
   });

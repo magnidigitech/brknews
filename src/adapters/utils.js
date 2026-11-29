@@ -1,7 +1,10 @@
+import fs from 'node:fs';
 import { chromium } from 'playwright-core';
 
+const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 export const CHROME_PATH =
-  process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  process.env.CHROME_PATH ||
+  (process.platform === 'darwin' && fs.existsSync(MAC_CHROME) ? MAC_CHROME : undefined);
 
 /**
  * Convert YYYY-MM-DD -> DD/MM/YYYY
@@ -50,11 +53,12 @@ export async function withRetries(
 let sharedBrowser = null;
 
 export async function launchBrowser() {
-  return chromium.launch({
-    executablePath: CHROME_PATH,
+  const opts = {
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
-  });
+  };
+  if (CHROME_PATH) opts.executablePath = CHROME_PATH;
+  return chromium.launch(opts);
 }
 
 export async function getSharedBrowser() {

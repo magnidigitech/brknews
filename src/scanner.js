@@ -18,7 +18,7 @@ import { scanEenadu } from './adapters/eenadu.js';
 import { scanAndhraJyothy } from './adapters/andhrajyothy.js';
 import { scanSakshi } from './adapters/sakshi.js';
 import { scanVisalaandhra } from './adapters/visalaandhra.js';
-import { scanSurya, scanVaartha } from './adapters/surya_vaartha.js';
+import { scanSurya, scanVaartha, scanJournalistFile, scanGoodMorningAndhra } from './adapters/surya_vaartha.js';
 import { scanPrajasakti } from './adapters/prajasakti.js';
 import { scanPrabhanews } from './adapters/prabhanews.js';
 import { generateAndDeliverDigest } from './digest.js';
@@ -128,6 +128,8 @@ function applyProgressEvent(progress, ev) {
     pub.status = ev.status;
     if (ev.status === 'access_required') {
       pub.message = 'Sign-in required';
+    } else if (ev.status === 'not_published') {
+      pub.message = ev.message || 'Not published on Sundays';
     } else if (ev.status === 'ok' || ev.status === 'partial') {
       pub.message = pub.discovered > 0
         ? `Scanned ${pub.scanned}/${pub.discovered} pages${pub.failed > 0 ? ` (${pub.failed} failed)` : ''}`
@@ -265,6 +267,8 @@ export async function runScan(issueDate, { scanId: providedScanId, triggerType =
     vaartha: scanVaartha,
     prajasakti: scanPrajasakti,
     prabhanews: scanPrabhanews,
+    journalistfile: scanJournalistFile,
+    goodmorningandhra: scanGoodMorningAndhra,
   };
 
   try {
@@ -284,7 +288,7 @@ export async function runScan(issueDate, { scanId: providedScanId, triggerType =
       const pubAccessStatus =
         res.status === 'access_required'
           ? 'sign_in_required'
-          : res.status === 'ok' || res.status === 'partial'
+          : res.status === 'ok' || res.status === 'partial' || res.status === 'not_published'
             ? 'ok'
             : 'unavailable';
 

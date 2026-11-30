@@ -173,6 +173,8 @@ if (pubCount === 0) {
     ['Prajasakti', 'Guntur', 'guntur-57', 'guntur-57', 'https://epaper.prajasakti.com/supplement/guntur-57', 'prajasakti', 1, 0, 'ok'],
     ['Andhra Prabha', 'Guntur Main', 'Andhra Pradesh Mains', 'Guntur Main', 'https://epaper.prabhanews.com/viewer/?section=Andhra+Pradesh+Mains&edition=Guntur+Main&page=1', 'prabhanews', 1, 0, 'ok'],
     ['Andhra Prabha', 'Guntur', 'Andhra Pradesh Districts', 'Guntur', 'https://epaper.prabhanews.com/viewer/?section=Andhra+Pradesh+Districts&edition=Guntur&page=1', 'prabhanews', 1, 0, 'ok'],
+    ['Journalist File', 'Main', 'main', 'journalist-file', 'https://www.journalistfile.com/epaper/', 'journalistfile', 1, 0, 'ok'],
+    ['Good Morning Andhra', 'Main', 'main', 'goodmorningandhra', 'https://epaper.goodmorningandhraonline.com/', 'goodmorningandhra', 1, 0, 'ok'],
   ];
   for (const row of additional) {
     insIgnore.run(...row, now, now);

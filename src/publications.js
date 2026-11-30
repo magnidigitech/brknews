@@ -76,6 +76,22 @@ export const SUPPORTED_CATALOG = {
       { editionId: 'Andhra Pradesh Districts', editionName: 'Guntur', editionSlug: 'Guntur', sourceUrl: 'https://epaper.prabhanews.com/viewer/?section=Andhra+Pradesh+Districts&edition=Guntur&page=1' },
     ],
   },
+  journalistfile: {
+    publisher: 'Journalist File',
+    adapterKey: 'journalistfile',
+    requiresAuth: false,
+    editions: [
+      { editionId: 'main', editionName: 'Main', editionSlug: 'journalist-file', sourceUrl: 'https://www.journalistfile.com/epaper/' },
+    ],
+  },
+  goodmorningandhra: {
+    publisher: 'Good Morning Andhra',
+    adapterKey: 'goodmorningandhra',
+    requiresAuth: false,
+    editions: [
+      { editionId: 'main', editionName: 'Main', editionSlug: 'goodmorningandhra', sourceUrl: 'https://epaper.goodmorningandhraonline.com/' },
+    ],
+  },
 };
 
 export function parseEditionUrl(rawUrl) {
@@ -181,6 +197,28 @@ export function parseEditionUrl(rawUrl) {
       editionId: section,
       editionSlug: edition,
       editionName: edition,
+      sourceUrl: rawUrl,
+      requiresAuth: false,
+    };
+  }
+  if (host.includes('journalistfile.com')) {
+    return {
+      publisher: 'Journalist File',
+      adapterKey: 'journalistfile',
+      editionId: 'main',
+      editionSlug: 'journalist-file',
+      editionName: 'Main',
+      sourceUrl: rawUrl,
+      requiresAuth: false,
+    };
+  }
+  if (host.includes('goodmorningandhraonline.com')) {
+    return {
+      publisher: 'Good Morning Andhra',
+      adapterKey: 'goodmorningandhra',
+      editionId: 'main',
+      editionSlug: 'goodmorningandhra',
+      editionName: 'Main',
       sourceUrl: rawUrl,
       requiresAuth: false,
     };

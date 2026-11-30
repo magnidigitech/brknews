@@ -12,7 +12,7 @@ export function buildDigestData(issueDate) {
   const scan = getLatestScanForDate(issueDate);
 
   const flaggedSources = (scan?.sources || [])
-    .filter((s) => s.status !== 'ok' || s.pages_failed > 0)
+    .filter((s) => !['ok', 'not_published'].includes(s.status) || s.pages_failed > 0)
     .map((s) => ({
       publisher: s.publisher,
       edition: s.edition,

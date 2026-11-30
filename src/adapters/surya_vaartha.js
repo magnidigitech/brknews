@@ -68,16 +68,21 @@ async function fetchHtml(url) {
 }
 
 /**
- * Find the exact EpaperData issue for isoDate via category listing and/or date archive.
+ * Find the exact EpaperData issue for isoDate via category listing, date archive, or verified sequence fallback.
  */
-async function discoverIssuePages({ baseUrl, catId, catSlug, editionName, isoDate }) {
+async function discoverIssuePages({ baseUrl, mediaBaseUrl, catId, catSlug, editionName, isoDate, sequenceAnchor }) {
   const candidateUrls = [];
   const seen = new Set();
 
   const addCandidate = (href) => {
-    const abs = href.startsWith('http') ? href : `${baseUrl}${href.startsWith('/') ? '' : '/'}${href}`;
-    // Normalize /view/<id>/<slug> (strip trailing /1 page suffix if any)
-    const m = abs.match(/^(https?:\/\/[^/]+\/view\/\d+\/[^/?#]+)/i);
+    let abs;
+    try {
+      abs = new URL(href, baseUrl).toString();
+    } catch {
+      return;
+    }
+    // Normalize .../view/<id>/<slug> (strip trailing /1 page suffix if any)
+    const m = abs.match(/^(https?:\/\/[^?#]+\/view\/\d+\/[^/?#]+)/i);
     const norm = m ? m[1] : abs;
     if (!seen.has(norm)) {
       seen.add(norm);
@@ -86,7 +91,7 @@ async function discoverIssuePages({ baseUrl, catId, catSlug, editionName, isoDat
   };
 
   // 1. Category page (lists recent issues for this exact edition)
-  if (catId && catSlug) {
+  if (catId && catSlug && !String(catId).includes('main')) {
     try {
       const catHtml = await fetchHtml(`${baseUrl}/category/${catId}/${catSlug}`);
       for (const m of catHtml.matchAll(/href="([^"]*\/view\/\d+\/[^"]+)"/gi)) {
@@ -106,6 +111,17 @@ async function discoverIssuePages({ baseUrl, catId, catSlug, editionName, isoDat
     }
   } catch {
     // Archive page may not exist or return 404
+  }
+
+  // 3. Optional sequence fallback (always verified against edModel.ed_date below)
+  if (sequenceAnchor?.date && sequenceAnchor?.id && sequenceAnchor?.slug) {
+    const diffDays = Math.round(
+      (Date.parse(`${isoDate}T00:00:00Z`) - Date.parse(`${sequenceAnchor.date}T00:00:00Z`)) / 86400000
+    );
+    const estId = sequenceAnchor.id + diffDays;
+    if (estId > 0) {
+      addCandidate(`${baseUrl}/view/${estId}/${sequenceAnchor.slug}`);
+    }
   }
 
   if (candidateUrls.length === 0) {
@@ -148,6 +164,7 @@ async function discoverIssuePages({ baseUrl, catId, catSlug, editionName, isoDat
   const pgEntries = Object.entries(matched.pgModels || {});
   pgEntries.sort((a, b) => Number(a[0]) - Number(b[0]));
 
+  const mediaRoot = mediaBaseUrl || new URL(baseUrl).origin;
   const pages = [];
   for (const [key, pg] of pgEntries) {
     const att = pg.attachment;
@@ -158,7 +175,7 @@ async function discoverIssuePages({ baseUrl, catId, catSlug, editionName, isoDat
       pageLabel: `${pageNum}: Page`,
       edition: editionName,
       pageUrl: pg.url || `${baseUrl}/view/${matched.edModel.ed_id}/${matched.edModel.ed_alias}/${pageNum}`,
-      imageUrl: `${baseUrl}/media/${att.f_folder}/${att.f_filename}`,
+      imageUrl: `${mediaRoot}/media/${att.f_folder}/${att.f_filename}`,
       readerDate: matched.edModel.ed_date,
       readerTitle: matched.edModel.ed_title || editionName,
     });
@@ -171,7 +188,17 @@ async function discoverIssuePages({ baseUrl, catId, catSlug, editionName, isoDat
   return { pages, readerDate: matched.edModel.ed_date, readerTitle: matched.edModel.ed_title };
 }
 
-export function createSuryaVaarthaAdapter({ publisher, cacheKey, baseUrl, defaultCatId, defaultCatSlug, defaultEditionName }) {
+export function createSuryaVaarthaAdapter({
+  publisher,
+  cacheKey,
+  baseUrl,
+  mediaBaseUrl,
+  defaultCatId,
+  defaultCatSlug,
+  defaultEditionName,
+  skipSundays = false,
+  sequenceAnchor = null,
+}) {
   return async function scanEdition(
     isoDate,
     {
@@ -183,15 +210,42 @@ export function createSuryaVaarthaAdapter({ publisher, cacheKey, baseUrl, defaul
       editionName = defaultEditionName,
     } = {}
   ) {
+    if (skipSundays && new Date(`${isoDate}T00:00:00Z`).getUTCDay() === 0) {
+      const msg = 'Not published on Sundays';
+      onEvent?.({
+        type: 'source_done',
+        publisher,
+        edition: editionName,
+        status: 'not_published',
+        message: msg,
+        pagesDiscovered: 0,
+        pagesScanned: 0,
+        pagesFailed: 0,
+      });
+      return {
+        publisher,
+        edition: editionName,
+        status: 'not_published',
+        message: msg,
+        pagesDiscovered: 0,
+        pagesScanned: 0,
+        pagesFailed: 0,
+        pageIds: [],
+        sampleUrl: null,
+      };
+    }
+
     onEvent?.({ type: 'discovering', publisher, edition: editionName });
     let result;
     try {
       result = await discoverIssuePages({
         baseUrl,
+        mediaBaseUrl,
         catId: editionId,
         catSlug: editionSlug,
         editionName,
         isoDate,
+        sequenceAnchor,
       });
     } catch (err) {
       const msg = `${publisher} (${editionName}) unavailable for ${isoDate}: ${err.message}`;
@@ -370,4 +424,28 @@ export const scanVaartha = createSuryaVaarthaAdapter({
   defaultCatId: '15',
   defaultCatSlug: 'guntur-main',
   defaultEditionName: 'Guntur Main',
+});
+
+export const scanJournalistFile = createSuryaVaarthaAdapter({
+  publisher: 'Journalist File',
+  cacheKey: 'journalistfile',
+  baseUrl: 'https://www.journalistfile.com/epaper',
+  mediaBaseUrl: 'https://www.journalistfile.com',
+  defaultCatId: 'main',
+  defaultCatSlug: 'journalist-file',
+  defaultEditionName: 'Main',
+  skipSundays: true,
+  sequenceAnchor: { date: '2026-11-30', id: 980, slug: 'journalist-file' },
+});
+
+export const scanGoodMorningAndhra = createSuryaVaarthaAdapter({
+  publisher: 'Good Morning Andhra',
+  cacheKey: 'goodmorningandhra',
+  baseUrl: 'https://epaper.goodmorningandhraonline.com',
+  mediaBaseUrl: 'https://epaper.goodmorningandhraonline.com',
+  defaultCatId: 'main',
+  defaultCatSlug: 'goodmorningandhra',
+  defaultEditionName: 'Main',
+  skipSundays: false,
+  sequenceAnchor: { date: '2026-11-30', id: 292, slug: 'goodmorningandhra' },
 });

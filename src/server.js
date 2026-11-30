@@ -86,6 +86,8 @@ function publisherCacheDir(publisher) {
   if (p.includes('vaartha')) return 'vaartha';
   if (p.includes('prajasakti')) return 'prajasakti';
   if (p.includes('prabha')) return 'prabhanews';
+  if (p.includes('journalist')) return 'journalistfile';
+  if (p.includes('good morning')) return 'goodmorningandhra';
   return null;
 }
 
@@ -313,8 +315,9 @@ app.post('/api/publications/:id/test-scan', (req, res) => {
   if (pub.adapter_key === 'unsupported') {
     return res.status(400).json({ error: 'Adapter needed for this publication. Use Manual PDF/Image Upload.' });
   }
-  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date)
-    ? req.body.date
+  const rawDate = req.body?.date || req.body?.issueDate;
+  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ? rawDate
     : todayKolkataIso();
 
   const { scanId } = startScan(issueDate, {
@@ -375,8 +378,9 @@ app.post('/api/scan', (req, res) => {
       activeScan: getActiveScanInfo(),
     });
   }
-  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date)
-    ? req.body.date
+  const rawDate = req.body?.date || req.body?.issueDate;
+  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ? rawDate
     : todayKolkataIso();
 
   const { scanId } = startScan(issueDate, {

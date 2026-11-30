@@ -229,6 +229,12 @@ try {
     now
   );
   db.prepare(`UPDATE publications SET language = 'English' WHERE adapter_key = 'greatandhra'`).run();
+  // Auto-enable any previously seeded editions that are still in untouched 'unknown' state
+  db.prepare(`
+    UPDATE publications
+    SET enabled = 1, access_status = 'ok'
+    WHERE access_status = 'unknown' AND enabled = 0 AND adapter_key != 'unsupported'
+  `).run();
 }
 
 // Mark any orphaned 'running' scans from a previous server process as interrupted/failed

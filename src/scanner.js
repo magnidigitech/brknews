@@ -21,6 +21,7 @@ import { scanVisalaandhra } from './adapters/visalaandhra.js';
 import { scanSurya, scanVaartha, scanJournalistFile, scanGoodMorningAndhra } from './adapters/surya_vaartha.js';
 import { scanPrajasakti } from './adapters/prajasakti.js';
 import { scanPrabhanews } from './adapters/prabhanews.js';
+import { scanGreatAndhra } from './adapters/greatandhra.js';
 import { generateAndDeliverDigest } from './digest.js';
 
 let activeScan = null;
@@ -269,6 +270,7 @@ export async function runScan(issueDate, { scanId: providedScanId, triggerType =
     prabhanews: scanPrabhanews,
     journalistfile: scanJournalistFile,
     goodmorningandhra: scanGoodMorningAndhra,
+    greatandhra: scanGreatAndhra,
   };
 
   try {

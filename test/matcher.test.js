@@ -149,3 +149,23 @@ test('preserves distinct eid and pgid per supplement in grouped 29 Nov Andhra Jy
   assert.match(dist.page_url, /eid=3.*pgid=1568347/);
   assert.match(main.page_url, /eid=1.*pgid=1568397/);
 });
+
+test('matches Bhashyam Ramakrishna and Bhashyam Rama Krishna across case, spaces, and line breaks', () => {
+  const m1 = matchMentions('Speaking at the event,   BHASHYAM   RAMA\n  KRISHNA   said funds were released.');
+  assert.equal(m1.matched, true);
+  assert.equal(m1.matchType, 'exact');
+
+  const m2 = matchMentions('Rajya Sabha MP bhashyam\nramakrishna attended.');
+  assert.equal(m2.matched, true);
+  assert.equal(m2.matchType, 'exact');
+});
+
+test('routes MP Ramakrishna and MP Bhashyam to Needs Review', () => {
+  const r1 = matchMentions('Earlier today MP Ramakrishna met officials.');
+  assert.equal(r1.matched, true);
+  assert.equal(r1.matchType, 'review');
+
+  const r2 = matchMentions('Delegation led by MP   Bhashyam visited Guntur.');
+  assert.equal(r2.matched, true);
+  assert.equal(r2.matchType, 'review');
+});

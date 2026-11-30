@@ -100,7 +100,7 @@ function looksGarbledOcr(text) {
 function highlightMatchedName(rawText) {
   const safe = esc(rawText || '');
   return safe.replace(
-    /(భాష్యం\s*రామకృష్ణ|Bhashyam\s+Ramakrishna|ఎంపీ\s*రామకృష్ణ|MP\s+Ramakrishna)/gi,
+    /(భాష్యం\s*రామకృష్ణ|Bhashyam\s+Rama\s*krishna|ఎంపీ\s*రామకృష్ణ|MP\s+Rama\s*krishna|MP\s+Bhashyam)/gi,
     '<mark class="name-highlight">$1</mark>'
   );
 }
@@ -546,6 +546,7 @@ function renderPublications(pubs) {
               ${p.edition_id ? `<small style="color:var(--muted)">(eid=${esc(p.edition_id)})</small>` : ''}
             </div>
             <div>
+              <span class="pill">${esc(p.language || 'Telugu')}</span>
               <span class="pill ${p.enabled ? 'pill-ok' : 'pill-warn'}">${p.enabled ? 'Enabled' : 'Disabled'}</span>
               <span class="pill ${st.cls}">${esc(st.text)}</span>
             </div>

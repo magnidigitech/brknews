@@ -92,6 +92,15 @@ export const SUPPORTED_CATALOG = {
       { editionId: 'main', editionName: 'Main', editionSlug: 'goodmorningandhra', sourceUrl: 'https://epaper.goodmorningandhraonline.com/' },
     ],
   },
+  greatandhra: {
+    publisher: 'Great Andhra',
+    adapterKey: 'greatandhra',
+    requiresAuth: false,
+    language: 'English',
+    editions: [
+      { editionId: '13', editionName: 'Main Edition', editionSlug: 'main-edition', sourceUrl: 'https://epaper.greatandhra.com/' },
+    ],
+  },
 };
 
 export function parseEditionUrl(rawUrl) {
@@ -221,6 +230,18 @@ export function parseEditionUrl(rawUrl) {
       editionName: 'Main',
       sourceUrl: rawUrl,
       requiresAuth: false,
+    };
+  }
+  if (host.includes('greatandhra.com')) {
+    return {
+      publisher: 'Great Andhra',
+      adapterKey: 'greatandhra',
+      editionId: '13',
+      editionSlug: 'main-edition',
+      editionName: 'Main Edition',
+      sourceUrl: rawUrl,
+      requiresAuth: false,
+      language: 'English',
     };
   }
 

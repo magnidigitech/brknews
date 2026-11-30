@@ -14,12 +14,12 @@ const TESSDATA_DIR =
   (fsSync.existsSync('/opt/homebrew/share/tessdata') ? '/opt/homebrew/share/tessdata' : undefined);
 export const OCR_CONFIG_VERSION = 'tel+eng-v2-fast-fallback';
 
-async function runTesseract(absPath, psm) {
+async function runTesseract(absPath, psm, lang = 'tel+eng') {
   const env = { ...process.env, OMP_THREAD_LIMIT: '1' };
   if (TESSDATA_DIR) env.TESSDATA_PREFIX = TESSDATA_DIR;
   const { stdout } = await execFileAsync(
     'tesseract',
-    [absPath, 'stdout', '-l', 'tel+eng', '--psm', String(psm)],
+    [absPath, 'stdout', '-l', lang, '--psm', String(psm)],
     {
       env,
       maxBuffer: 25 * 1024 * 1024,
@@ -30,14 +30,14 @@ async function runTesseract(absPath, psm) {
 }
 
 /**
- * Run Tesseract Telugu+English OCR on an image file inside the workspace.
+ * Run Tesseract OCR on an image file inside the workspace.
  * Falls back to --psm 11 (sparse text) when --psm 3 returns < 50 chars.
  */
-export async function runOcrOnImage(imagePath) {
+export async function runOcrOnImage(imagePath, { lang = 'tel+eng' } = {}) {
   const absPath = path.resolve(imagePath);
-  let text = await runTesseract(absPath, 3);
+  let text = await runTesseract(absPath, 3, lang);
   if (text.trim().length < 50) {
-    const sparse = await runTesseract(absPath, 11);
+    const sparse = await runTesseract(absPath, 11, lang);
     if (sparse.trim().length > text.trim().length) {
       text = sparse;
     }
@@ -63,9 +63,9 @@ async function getImageDimensions(absPath) {
  * Run full-page OCR AND overlapping 2x3 column/region crop OCR on high-res newspaper pages.
  * Used for deep verification and as a fallback for sparse/low-quality or partial-match pages.
  */
-export async function runLayeredOcrOnImage(imagePath) {
+export async function runLayeredOcrOnImage(imagePath, { lang = 'tel+eng' } = {}) {
   const absPath = path.resolve(imagePath);
-  const fullText = await runOcrOnImage(absPath);
+  const fullText = await runOcrOnImage(absPath, { lang });
   const regions = [{ regionId: 'full_page', text: fullText }];
 
   const { width, height } = await getImageDimensions(absPath);
@@ -104,7 +104,7 @@ export async function runLayeredOcrOnImage(imagePath) {
             ['-y', '-i', absPath, '-vf', `crop=${t.cw}:${t.ch}:${t.ox}:${t.oy}`, '-q:v', '2', t.outPath],
             { timeout: 15000 }
           );
-          const text = await runOcrOnImage(t.outPath);
+          const text = await runOcrOnImage(t.outPath, { lang });
           return { regionId: t.regionId, text };
         })
       );
@@ -123,11 +123,12 @@ export async function runLayeredOcrOnImage(imagePath) {
  * Runs 1 fast full-page pass (--psm 3, OMP_THREAD_LIMIT=1), and triggers 2x3 deep crop OCR
  * only if the output is sparse (< 1500 chars) or contains a partial Ramakrishna/Bhashyam signal.
  */
-async function runFastWithDeepFallback(absPath) {
-  const fullText = await runOcrOnImage(absPath);
+async function runFastWithDeepFallback(absPath, { lang = 'tel+eng' } = {}) {
+  const fullText = await runOcrOnImage(absPath, { lang });
   const needsDeep =
     fullText.trim().length < 1500 ||
-    (/రామకృష్ణ|భాష్యం|ramakrishna|bhashyam/i.test(fullText) && !/భాష్యం\s*రామకృష్ణ|bhashyam\s+ramakrishna/i.test(fullText));
+    (/రామకృష్ణ|భాష్యం|ramakrishna|rama\s*krishna|bhashyam/i.test(fullText) &&
+      !/భాష్యం\s*రామకృష్ణ|\bbhashyam\s+rama\s*krishna\b/i.test(fullText));
 
   if (!needsDeep) {
     return { fullText, regions: [{ regionId: 'full_page', text: fullText }] };
@@ -138,13 +139,13 @@ async function runFastWithDeepFallback(absPath) {
     return { fullText, regions: [{ regionId: 'full_page', text: fullText }] };
   }
 
-  return runLayeredOcrOnImage(absPath);
+  return runLayeredOcrOnImage(absPath, { lang });
 }
 
 /**
  * Download an image URL (or reuse cached bytes if unchanged) and run cached OCR by (imageHash, ocrConfig).
  */
-export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layered = true, bypassCache = false } = {}) {
+export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layered = true, bypassCache = false, lang = 'tel+eng' } = {}) {
   await fs.mkdir(path.dirname(cachePath), { recursive: true });
 
   let buf = null;
@@ -175,7 +176,8 @@ export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layere
   }
 
   const imageHash = crypto.createHash('sha256').update(buf).digest('hex');
-  const configKey = layered ? OCR_CONFIG_VERSION : `${OCR_CONFIG_VERSION}-single`;
+  const langSuffix = lang && lang !== 'tel+eng' ? `-${lang}` : '';
+  const configKey = layered ? `${OCR_CONFIG_VERSION}${langSuffix}` : `${OCR_CONFIG_VERSION}${langSuffix}-single`;
   if (!bypassCache) {
     const cached = getOcrCache(imageHash, configKey);
     if (cached) {
@@ -184,9 +186,9 @@ export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layere
   }
 
   const result = layered
-    ? await runFastWithDeepFallback(path.resolve(cachePath))
+    ? await runFastWithDeepFallback(path.resolve(cachePath), { lang })
     : await (async () => {
-        const text = await runOcrOnImage(cachePath);
+        const text = await runOcrOnImage(cachePath, { lang });
         return { fullText: text, regions: [{ regionId: 'full_page', text }] };
       })();
 

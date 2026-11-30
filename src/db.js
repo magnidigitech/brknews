@@ -200,6 +200,37 @@ for (const colDef of [
   }
 }
 
+try {
+  db.exec(`ALTER TABLE publications ADD COLUMN language TEXT NOT NULL DEFAULT 'Telugu';`);
+} catch {
+  // Column already exists
+}
+
+// Idempotently ensure Great Andhra exists with language='English'
+{
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT OR IGNORE INTO publications (
+      publisher, edition_name, edition_id, edition_slug, source_url, adapter_key,
+      enabled, requires_auth, access_status, language, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    'Great Andhra',
+    'Main Edition',
+    '13',
+    'main-edition',
+    'https://epaper.greatandhra.com/',
+    'greatandhra',
+    1,
+    0,
+    'ok',
+    'English',
+    now,
+    now
+  );
+  db.prepare(`UPDATE publications SET language = 'English' WHERE adapter_key = 'greatandhra'`).run();
+}
+
 // Mark any orphaned 'running' scans from a previous server process as interrupted/failed
 {
   const stale = db.prepare(`SELECT id, progress_json FROM scans WHERE status = 'running'`).all();
@@ -503,13 +534,14 @@ export function upsertPublication({
   enabled = true,
   requiresAuth = false,
   accessStatus = 'unknown',
+  language = 'Telugu',
 }) {
   const now = new Date().toISOString();
   db.prepare(`
     INSERT INTO publications (
       publisher, edition_name, edition_id, edition_slug, source_url, adapter_key,
-      enabled, requires_auth, access_status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      enabled, requires_auth, access_status, language, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(publisher, edition_name, edition_id) DO UPDATE SET
       edition_slug = COALESCE(excluded.edition_slug, publications.edition_slug),
       source_url = excluded.source_url,
@@ -517,6 +549,7 @@ export function upsertPublication({
       enabled = excluded.enabled,
       requires_auth = excluded.requires_auth,
       access_status = excluded.access_status,
+      language = excluded.language,
       updated_at = excluded.updated_at
   `).run(
     publisher,
@@ -528,6 +561,7 @@ export function upsertPublication({
     enabled ? 1 : 0,
     requiresAuth ? 1 : 0,
     accessStatus,
+    language,
     now,
     now
   );

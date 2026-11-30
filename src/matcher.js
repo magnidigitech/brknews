@@ -11,7 +11,8 @@ const EXACT_ENGLISH = 'bhashyam ramakrishna';
 const PARTIAL_PATTERNS = [
   { label: 'Partial Telugu: ఎంపీ రామకృష్ణ', re: /ఎంపీ\s*రామకృష్ణ/g },
   { label: 'Partial Telugu: రాజ్యసభ సభ్యుడు రామకృష్ణ', re: /రాజ్యసభ\s*(?:సభ్యు(?:డు|లు)|ఎంపీ)\s*రామకృష్ణ/g },
-  { label: 'Partial English: MP Ramakrishna', re: /\bmp\s+ramakrishna\b/gi },
+  { label: 'Partial English: MP Ramakrishna', re: /\bmp\s+rama\s*krishna\b/gi },
+  { label: 'Partial English: MP Bhashyam', re: /\bmp\s+bhashyam\b/gi },
   { label: 'Partial English: Rajya Sabha Bhashyam', re: /\b(?:mp|rajya\s*sabha)[\s\S]{0,30}\bbhashyam\b/gi },
   { label: 'Partial Telugu: భాష్యం (near రామకృష్ణ)', re: /భాష్యం[\s\S]{0,35}రామకృష్ణ/g },
 ];
@@ -28,8 +29,6 @@ const FUZZY_TELUGU_VARIANTS = [
 ];
 
 const FUZZY_ENGLISH_VARIANTS = [
-  'bhashyam ramakrishna',
-  'bhashyam rama krishna',
   'bhashyam ramkrishna',
   'bashyam ramakrishna',
   'bhashyam ramakrishn',
@@ -185,15 +184,15 @@ export function matchMentions(rawText, { explicitHeadline = null } = {}) {
     };
   }
 
-  // 2. Exact English match
-  const enIdx = normLower.indexOf(EXACT_ENGLISH);
-  if (enIdx !== -1) {
+  // 2. Exact English match ("Bhashyam Ramakrishna" or "Bhashyam Rama Krishna")
+  const enMatch = /\bbhashyam\s+rama\s*krishna\b/i.exec(norm);
+  if (enMatch) {
     return {
       matched: true,
       matchType: 'exact',
-      reason: 'Exact English: Bhashyam Ramakrishna',
+      reason: `Exact English: ${enMatch[0]}`,
       confidence: 1.0,
-      excerpt: extractExcerpt(norm, enIdx, EXACT_ENGLISH.length),
+      excerpt: extractExcerpt(norm, enMatch.index, enMatch[0].length),
       headline: extractHeadline(rawText, 'bhashyam', explicitHeadline),
     };
   }

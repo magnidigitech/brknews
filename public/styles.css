@@ -1616,29 +1616,25 @@ dialog::backdrop {
 
 .pub-logo {
   display: inline-block;
-  width: auto;
   object-fit: contain;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: #fff;
-  padding: 2px 5px;
+  padding: 3px;
   border: 1px solid rgba(15, 23, 42, 0.1);
 }
 
 .pub-logo-xs {
-  height: 26px;
-  min-width: 26px;
-  max-width: 72px;
+  width: 28px;
+  height: 28px;
 }
 
 .pub-logo-sm {
-  height: 34px;
-  min-width: 34px;
-  max-width: 96px;
+  width: 36px;
+  height: 36px;
 }
 
 .pub-logo-md {
-  height: 44px;
-  min-width: 44px;
-  max-width: 124px;
+  width: 48px;
+  height: 48px;
 }

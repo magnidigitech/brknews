@@ -265,7 +265,15 @@ function formatPublisherLiveLine(name, info) {
   if (info.status === 'pending') return `<span><strong>${esc(name)}</strong>: Waiting…</span>`;
   if (info.status === 'discovering') return `<span><strong>${esc(name)}</strong>: Finding pages…</span>`;
   if (info.status === 'access_required') return `<span><strong>${esc(name)}</strong>: Sign-in required</span>`;
-  return `<span><strong>${esc(name)}</strong>: ${esc(msg)}</span>`;
+  const exact = info.exact || 0;
+  const review = info.review || 0;
+  const isDone = info.status === 'ok' || info.status === 'partial';
+  const mentionParts = [];
+  if (exact > 0) mentionParts.push(`<strong style="color:#166534;">${exact} mention${exact === 1 ? '' : 's'}</strong>`);
+  if (review > 0) mentionParts.push(`<strong style="color:#92400e;">${review} needs review</strong>`);
+  if (isDone && exact === 0 && review === 0) mentionParts.push(`<span style="color:var(--muted);">0 mentions</span>`);
+  const suffix = mentionParts.length ? ` · ${mentionParts.join(' · ')}` : '';
+  return `<span><strong>${esc(name)}</strong>: ${esc(msg)}${suffix}</span>`;
 }
 
 function renderProgressPanel(scanInfo) {
@@ -340,9 +348,36 @@ function stopScanPolling() {
   }
 }
 
+async function refreshLiveMentions(date) {
+  try {
+    const res = await fetch(`/api/dashboard?date=${encodeURIComponent(date)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.selectedDate !== currentDate) return;
+
+    document.getElementById('badge-today').textContent = data.todayMentions.length;
+    document.getElementById('badge-review').textContent = data.needsReview.length;
+    document.getElementById('badge-history').textContent = data.history.length;
+
+    const todayList = document.getElementById('today-mentions-list');
+    const emptyEl = document.getElementById('today-empty');
+    if (data.todayMentions.length > 0) {
+      emptyEl.innerHTML = '';
+      todayList.innerHTML = data.todayMentions.map((m) => renderMentionCard(m)).join('');
+    }
+    const reviewList = document.getElementById('review-list');
+    if (data.needsReview.length > 0) {
+      reviewList.innerHTML = data.needsReview.map((m) => renderMentionCard(m, { showReviewButtons: true })).join('');
+    }
+  } catch {
+    // Ignore transient poll refresh errors
+  }
+}
+
 function startScanPolling(scanId) {
   activeScanId = scanId;
   stopScanPolling();
+  let lastLiveKey = '';
 
   const pollOnce = async () => {
     try {
@@ -353,6 +388,18 @@ function startScanPolling(scanId) {
       const activeForSelected = data.status === 'running' && data.issueDate === currentDate;
       scanNowBtn.disabled = activeForSelected;
       scanNowBtn.textContent = activeForSelected ? 'Scanning…' : 'Scan now';
+
+      if (data.status === 'running' && data.issueDate === currentDate && data.progress?.publishers) {
+        const pubs = Object.values(data.progress.publishers);
+        const doneCount = pubs.filter((p) => ['ok', 'partial', 'unavailable', 'access_required', 'not_published', 'failed'].includes(p.status)).length;
+        const exactSum = pubs.reduce((s, p) => s + (p.exact || 0), 0);
+        const reviewSum = pubs.reduce((s, p) => s + (p.review || 0), 0);
+        const liveKey = `${doneCount}:${exactSum}:${reviewSum}`;
+        if (liveKey !== lastLiveKey && (doneCount > 0 || exactSum > 0 || reviewSum > 0)) {
+          lastLiveKey = liveKey;
+          await refreshLiveMentions(currentDate);
+        }
+      }
 
       if (data.status !== 'running') {
         stopScanPolling();

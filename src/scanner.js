@@ -37,7 +37,7 @@ export function getActiveScanInfo() {
 function buildInitialProgress(scanId, issueDate, startedAt, targetPubs = []) {
   const publishers = {};
   for (const p of targetPubs) {
-    publishers[p.publisher] = { status: 'pending', message: 'Waiting…', discovered: 0, processed: 0, scanned: 0, failed: 0 };
+    publishers[p.publisher] = { status: 'pending', message: 'Waiting…', discovered: 0, processed: 0, scanned: 0, failed: 0, exact: 0, review: 0 };
   }
   return {
     scanId,
@@ -125,6 +125,9 @@ function applyProgressEvent(progress, ev) {
     pub.failed = (pub.failed || 0) + 1;
     progress.processedPages += 1;
     progress.failedPages += 1;
+  } else if (ev.type === 'mention_found') {
+    if (ev.matchType === 'exact') pub.exact = (pub.exact || 0) + 1;
+    else pub.review = (pub.review || 0) + 1;
   } else if (ev.type === 'source_done') {
     pub.status = ev.status;
     if (ev.status === 'access_required') {
@@ -253,6 +256,7 @@ export async function runScan(issueDate, { scanId: providedScanId, triggerType =
           clippingReason: clip.clippingReason,
           clippingHash: clip.clippingHash,
         });
+        emitEvent({ type: 'mention_found', publisher: pageRes.publisher, matchType: m.matchType });
       }
     }
 

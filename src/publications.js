@@ -110,6 +110,15 @@ export const SUPPORTED_CATALOG = {
       { editionId: '4', editionName: 'VIJAYAWADA', editionSlug: 'Vijayawada', sourceUrl: 'https://epaper.thehansindia.com/Home/Index?eid=4' },
     ],
   },
+  andhrapatrika: {
+    publisher: 'Andhra Patrika',
+    adapterKey: 'andhrapatrika',
+    requiresAuth: false,
+    language: 'Telugu',
+    editions: [
+      { editionId: 'vja-main', editionName: 'VJA Main Edition', editionSlug: 'andhrapatrika-vja-main-edition-telugu-daily', sourceUrl: 'https://www.andhrapatrikaa.com/' },
+    ],
+  },
 };
 
 export function parseEditionUrl(rawUrl) {
@@ -263,6 +272,18 @@ export function parseEditionUrl(rawUrl) {
       sourceUrl: rawUrl,
       requiresAuth: false,
       language: 'English',
+    };
+  }
+  if (host.includes('andhrapatrikaa.com')) {
+    return {
+      publisher: 'Andhra Patrika',
+      adapterKey: 'andhrapatrika',
+      editionId: 'vja-main',
+      editionSlug: 'andhrapatrika-vja-main-edition-telugu-daily',
+      editionName: 'VJA Main Edition',
+      sourceUrl: rawUrl,
+      requiresAuth: false,
+      language: 'Telugu',
     };
   }
 

@@ -62,6 +62,13 @@ export function buildEditionCheckUrl(pub, isoDate) {
   if (pub.adapter_key === 'thehansindia') {
     return `https://epaper.thehansindia.com/Home/Index?eid=${pub.edition_id || '4'}&edate=${slashDate}`;
   }
+  if (pub.adapter_key === 'andhrapatrika') {
+    const monthsFull = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+    const [yyyy, mm, dd] = isoDate.split('-');
+    const mon = monthsFull[parseInt(mm, 10) - 1] || 'january';
+    const prefix = pub.edition_slug || 'andhrapatrika-vja-main-edition-telugu-daily';
+    return `https://www.andhrapatrikaa.com/edition/${prefix}-${mon}-${dd}-${yyyy}`;
+  }
   return pub.source_url;
 }
 

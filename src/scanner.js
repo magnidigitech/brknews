@@ -24,6 +24,7 @@ import { scanPrajasakti } from './adapters/prajasakti.js';
 import { scanPrabhanews } from './adapters/prabhanews.js';
 import { scanGreatAndhra } from './adapters/greatandhra.js';
 import { scanTheHansIndia } from './adapters/thehansindia.js';
+import { scanAndhraPatrika } from './adapters/andhrapatrika.js';
 import { generateAndDeliverDigest } from './digest.js';
 
 let activeScan = null;
@@ -304,6 +305,7 @@ export async function runScan(
     goodmorningandhra: scanGoodMorningAndhra,
     greatandhra: scanGreatAndhra,
     thehansindia: scanTheHansIndia,
+    andhrapatrika: scanAndhraPatrika,
   };
 
   try {

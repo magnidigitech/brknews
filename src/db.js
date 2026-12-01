@@ -254,6 +254,25 @@ try {
     now,
     now
   );
+  db.prepare(`
+    INSERT OR IGNORE INTO publications (
+      publisher, edition_name, edition_id, edition_slug, source_url, adapter_key,
+      enabled, requires_auth, access_status, language, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    'Andhra Patrika',
+    'VJA Main Edition',
+    'vja-main',
+    'andhrapatrika-vja-main-edition-telugu-daily',
+    'https://www.andhrapatrikaa.com/',
+    'andhrapatrika',
+    1,
+    0,
+    'ok',
+    'Telugu',
+    now,
+    now
+  );
   // Auto-enable any previously seeded editions that are still in untouched 'unknown' state
   db.prepare(`
     UPDATE publications

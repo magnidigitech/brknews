@@ -119,6 +119,15 @@ export const SUPPORTED_CATALOG = {
       { editionId: 'vja-main', editionName: 'VJA Main Edition', editionSlug: 'andhrapatrika-vja-main-edition-telugu-daily', sourceUrl: 'https://www.andhrapatrikaa.com/' },
     ],
   },
+  capitalvoice: {
+    publisher: 'Capital Voice',
+    adapterKey: 'capitalvoice',
+    requiresAuth: false,
+    language: 'Telugu',
+    editions: [
+      { editionId: 'main', editionName: 'MAIN', editionSlug: 'main', sourceUrl: 'https://epaper.capitalvoice.in/' },
+    ],
+  },
 };
 
 export function parseEditionUrl(rawUrl) {
@@ -281,6 +290,18 @@ export function parseEditionUrl(rawUrl) {
       editionId: 'vja-main',
       editionSlug: 'andhrapatrika-vja-main-edition-telugu-daily',
       editionName: 'VJA Main Edition',
+      sourceUrl: rawUrl,
+      requiresAuth: false,
+      language: 'Telugu',
+    };
+  }
+  if (host.includes('capitalvoice.in')) {
+    return {
+      publisher: 'Capital Voice',
+      adapterKey: 'capitalvoice',
+      editionId: 'main',
+      editionSlug: 'main',
+      editionName: 'MAIN',
       sourceUrl: rawUrl,
       requiresAuth: false,
       language: 'Telugu',

@@ -19,6 +19,7 @@ import {
 import { runScan, startScan, scanUploadedFile, isScanRunning, getActiveScanInfo } from './scanner.js';
 import { matchExclusiveKeywords, getDefaultKeywordsSummary } from './matcher.js';
 import { importScanBundle, pushScanToRemote } from './sync.js';
+import { discoverCapitalVoiceIssue } from './adapters/capitalvoice.js';
 import { todayKolkataIso } from './adapters/utils.js';
 import { buildDigestData, deliverTelegramDigest } from './digest.js';
 import { groupMentionsByStory } from './grouping.js';
@@ -100,6 +101,7 @@ function publisherCacheDir(publisher) {
   if (p.includes('great andhra') || p.includes('greatandhra')) return 'greatandhra';
   if (p.includes('hans india') || p.includes('thehansindia')) return 'thehansindia';
   if (p.includes('patrika')) return 'andhrapatrika';
+  if (p.includes('capital')) return 'capitalvoice';
   return null;
 }
 
@@ -377,6 +379,15 @@ app.get('/api/epapers/open', async (req, res) => {
         return res.redirect(preferred);
       }
       return res.status(404).type('text/plain').send(`${pub.publisher} (${pub.edition_name}) has no archive issue found for ${isoDate}.`);
+    }
+
+    if (pub.adapter_key === 'capitalvoice') {
+      try {
+        const found = await discoverCapitalVoiceIssue(isoDate);
+        return res.redirect(found.issueUrl);
+      } catch {
+        return res.status(404).type('text/plain').send(`Capital Voice (${pub.edition_name}) has no issue found for ${isoDate}.`);
+      }
     }
 
     return res.redirect(buildEditionCheckUrl(pub, isoDate));

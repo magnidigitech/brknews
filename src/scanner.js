@@ -12,7 +12,7 @@ import {
   updatePublicationStatus,
 } from './db.js';
 import { matchMentions, matchRegions, matchExclusiveKeywords, normalizeText } from './matcher.js';
-import { runLayeredOcrOnImage, pdfToImages } from './ocr.js';
+import { runLayeredOcrOnImage, runWithOcrOptions, pdfToImages } from './ocr.js';
 import { generateMentionClipping } from './clipping.js';
 import { pushScanToRemote } from './sync.js';
 import { scanEenadu } from './adapters/eenadu.js';
@@ -311,48 +311,58 @@ export async function runScan(
     capitalvoice: scanCapitalVoice,
   };
 
+  const deepMode = (process.env.OCR_DEEP_FALLBACK || 'scheduled').toLowerCase();
+  const fastOnly =
+    deepMode === 'never'
+      ? true
+      : deepMode === 'always'
+        ? false
+        : Boolean(exclusiveKeywords) || triggerType !== 'scheduled';
+
   try {
-    for (const pub of targetPubs) {
-      const adapterFn = ADAPTERS[pub.adapter_key];
-      if (!adapterFn) continue;
+    await runWithOcrOptions({ fastOnly }, async () => {
+      for (const pub of targetPubs) {
+        const adapterFn = ADAPTERS[pub.adapter_key];
+        if (!adapterFn) continue;
 
-      const res = await adapterFn(issueDate, {
-        onPageResult: handlePageResult,
-        onEvent: emitEvent,
-        bypassCache,
-        editionId: pub.edition_id,
-        editionName: pub.edition_name,
-        editionSlug: pub.edition_slug || undefined,
-      });
+        const res = await adapterFn(issueDate, {
+          onPageResult: handlePageResult,
+          onEvent: emitEvent,
+          bypassCache,
+          editionId: pub.edition_id,
+          editionName: pub.edition_name,
+          editionSlug: pub.edition_slug || undefined,
+        });
 
-      const pubAccessStatus =
-        res.status === 'access_required'
-          ? 'sign_in_required'
-          : res.status === 'ok' || res.status === 'partial' || res.status === 'not_published'
-            ? 'ok'
-            : 'unavailable';
+        const pubAccessStatus =
+          res.status === 'access_required'
+            ? 'sign_in_required'
+            : res.status === 'ok' || res.status === 'partial' || res.status === 'not_published'
+              ? 'ok'
+              : 'unavailable';
 
-      updatePublicationStatus(pub.id, {
-        accessStatus: pubAccessStatus,
-        lastSuccessfulScan: res.pagesScanned > 0 ? new Date().toISOString() : undefined,
-        lastError: res.status === 'ok' ? null : res.message,
-      });
+        updatePublicationStatus(pub.id, {
+          accessStatus: pubAccessStatus,
+          lastSuccessfulScan: res.pagesScanned > 0 ? new Date().toISOString() : undefined,
+          lastError: res.status === 'ok' ? null : res.message,
+        });
 
-      sourceResults.push(res);
-      recordSourceRun({
-        scanId,
-        publisher: res.publisher,
-        edition: res.edition,
-        issueDate,
-        status: res.status,
-        message: res.message,
-        pagesDiscovered: res.pagesDiscovered,
-        pagesScanned: res.pagesScanned,
-        pagesFailed: res.pagesFailed,
-        pageIds: res.pageIds,
-        sampleUrl: res.sampleUrl,
-      });
-    }
+        sourceResults.push(res);
+        recordSourceRun({
+          scanId,
+          publisher: res.publisher,
+          edition: res.edition,
+          issueDate,
+          status: res.status,
+          message: res.message,
+          pagesDiscovered: res.pagesDiscovered,
+          pagesScanned: res.pagesScanned,
+          pagesFailed: res.pagesFailed,
+          pageIds: res.pageIds,
+          sampleUrl: res.sampleUrl,
+        });
+      }
+    });
 
     const totalDiscovered = sourceResults.reduce((acc, s) => acc + s.pagesDiscovered, 0);
     const totalScanned = sourceResults.reduce((acc, s) => acc + s.pagesScanned, 0);

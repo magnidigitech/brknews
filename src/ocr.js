@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import fs from 'node:fs/promises';
@@ -8,6 +9,12 @@ import path from 'node:path';
 import { getOcrCache, setOcrCache } from './db.js';
 
 const execFileAsync = promisify(execFile);
+const ocrContext = new AsyncLocalStorage();
+const MAX_OCR_WIDTH = Number(process.env.OCR_MAX_WIDTH || 1800);
+
+export function runWithOcrOptions(options, fn) {
+  return ocrContext.run({ ...(ocrContext.getStore() || {}), ...options }, fn);
+}
 
 const TESSDATA_DIR =
   process.env.TESSDATA_PREFIX ||
@@ -29,20 +36,51 @@ async function runTesseract(absPath, psm, lang = 'tel+eng') {
   return stdout || '';
 }
 
+async function prepareOcrInputImage(absPath, maxWidth = MAX_OCR_WIDTH) {
+  if (!maxWidth || maxWidth <= 0) {
+    return { ocrPath: absPath, cleanup: async () => {} };
+  }
+  const { width } = await getImageDimensions(absPath);
+  if (!width || width <= maxWidth) {
+    return { ocrPath: absPath, cleanup: async () => {} };
+  }
+  const tmpPath = path.join(os.tmpdir(), `ocr-${crypto.randomUUID()}.jpg`);
+  try {
+    await execFileAsync(
+      'ffmpeg',
+      ['-y', '-i', absPath, '-vf', `scale=${maxWidth}:-2`, '-q:v', '3', tmpPath],
+      { timeout: 15000 }
+    );
+    return {
+      ocrPath: tmpPath,
+      cleanup: () => fs.rm(tmpPath, { force: true }).catch(() => {}),
+    };
+  } catch {
+    await fs.rm(tmpPath, { force: true }).catch(() => {});
+    return { ocrPath: absPath, cleanup: async () => {} };
+  }
+}
+
 /**
  * Run Tesseract OCR on an image file inside the workspace.
+ * Downscales oversized images into a temp file for faster OCR while keeping the original intact.
  * Falls back to --psm 11 (sparse text) when --psm 3 returns < 50 chars.
  */
-export async function runOcrOnImage(imagePath, { lang = 'tel+eng' } = {}) {
+export async function runOcrOnImage(imagePath, { lang = 'tel+eng', maxWidth = MAX_OCR_WIDTH } = {}) {
   const absPath = path.resolve(imagePath);
-  let text = await runTesseract(absPath, 3, lang);
-  if (text.trim().length < 50) {
-    const sparse = await runTesseract(absPath, 11, lang);
-    if (sparse.trim().length > text.trim().length) {
-      text = sparse;
+  const { ocrPath, cleanup } = await prepareOcrInputImage(absPath, maxWidth);
+  try {
+    let text = await runTesseract(ocrPath, 3, lang);
+    if (text.trim().length < 50) {
+      const sparse = await runTesseract(ocrPath, 11, lang);
+      if (sparse.trim().length > text.trim().length) {
+        text = sparse;
+      }
     }
+    return text;
+  } finally {
+    await cleanup();
   }
-  return text;
 }
 
 async function getImageDimensions(absPath) {
@@ -175,9 +213,12 @@ export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layere
     await fs.writeFile(cachePath, buf);
   }
 
+  const ctxOpts = ocrContext.getStore() || {};
+  const effectiveLayered = layered && !ctxOpts.fastOnly;
+
   const imageHash = crypto.createHash('sha256').update(buf).digest('hex');
   const langSuffix = lang && lang !== 'tel+eng' ? `-${lang}` : '';
-  const configKey = layered ? `${OCR_CONFIG_VERSION}${langSuffix}` : `${OCR_CONFIG_VERSION}${langSuffix}-single`;
+  const configKey = effectiveLayered ? `${OCR_CONFIG_VERSION}${langSuffix}` : `${OCR_CONFIG_VERSION}${langSuffix}-single`;
   if (!bypassCache) {
     const cached = getOcrCache(imageHash, configKey);
     if (cached) {
@@ -185,7 +226,7 @@ export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layere
     }
   }
 
-  const result = layered
+  const result = effectiveLayered
     ? await runFastWithDeepFallback(path.resolve(cachePath), { lang })
     : await (async () => {
         const text = await runOcrOnImage(cachePath, { lang });
@@ -200,7 +241,7 @@ export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layere
  * Bounded concurrency worker pool helper.
  */
 export async function mapWithPool(items, concurrency, workerFn) {
-  const defaultLimit = Number(process.env.OCR_CONCURRENCY || 0) || Math.min(4, Math.max(2, os.cpus().length));
+  const defaultLimit = Number(process.env.OCR_CONCURRENCY || 0) || Math.min(4, Math.max(1, os.cpus().length));
   const effectiveConcurrency = Math.min(concurrency || defaultLimit, defaultLimit);
   const results = new Array(items.length);
   let nextIdx = 0;

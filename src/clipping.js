@@ -112,34 +112,124 @@ function findMatchedWordHits(words) {
   return hits;
 }
 
-function buildBlockSummaries(words) {
-  const map = new Map();
+function looksLikeStoryDateline(text) {
+  const norm = normalizeText(text);
+  // Dateline at the start of a new story, e.g. "గుంటూరు, నవంబరు 28:" or "విశాలాంధ్ర - గుంటూరు సిటీ :"
+  return (
+    /^[\u0C00-\u0C7F()\s-]{2,36}[,:-]\s*(?:న్యూస్‌టుడే|నవంబరు|డిసెంబరు|జనవరి|ఫిబ్రవరి|మార్చి|ఏప్రిల్|మే|జూన్|జూలై|ఆగస్టు|సెప్టెంబరు|అక్టోబరు|ఆంధ్రప్రభ|ఆంధ్రపత్రిక|సాక్షి|ఈనాడు|ప్రజాశక్తి|విశాలాంధ్ర|క్యాపిటల్|గుంటూరు)/i.test(
+      norm
+    ) ||
+    /^(?:విశాలాంధ్ర|క్యాపిటల్\s*వాయిస్|గుంటూరు\s*(?:సాంస్కృతికం|అర్బన్|సిటీ))/i.test(norm)
+  );
+}
+
+function median(nums) {
+  if (!nums.length) return 24;
+  const sorted = [...nums].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+}
+
+/**
+ * Group TSV words into lines, then split Tesseract blocks at vertical gaps, datelines, or font-size jumps
+ * so vertically stacked stories are never merged into one giant block.
+ */
+function buildSegmentSummaries(words) {
+  const lineMap = new Map();
   for (const w of words) {
-    let b = map.get(w.block);
-    if (!b) {
-      b = {
+    const key = `${w.block}:${w.par}:${w.line}`;
+    let l = lineMap.get(key);
+    if (!l) {
+      l = {
         block: w.block,
+        par: w.par,
+        line: w.line,
         words: [],
         minX: w.left,
         minY: w.top,
         maxX: w.left + w.width,
         maxY: w.top + w.height,
       };
-      map.set(w.block, b);
+      lineMap.set(key, l);
     }
-    b.words.push(w);
-    b.minX = Math.min(b.minX, w.left);
-    b.minY = Math.min(b.minY, w.top);
-    b.maxX = Math.max(b.maxX, w.left + w.width);
-    b.maxY = Math.max(b.maxY, w.top + w.height);
+    l.words.push(w);
+    l.minX = Math.min(l.minX, w.left);
+    l.minY = Math.min(l.minY, w.top);
+    l.maxX = Math.max(l.maxX, w.left + w.width);
+    l.maxY = Math.max(l.maxY, w.top + w.height);
   }
-  for (const b of map.values()) {
-    b.width = b.maxX - b.minX;
-    b.height = b.maxY - b.minY;
-    b.text = b.words.map((w) => w.text).join(' ');
-    b.avgLineHeight = b.words.reduce((s, w) => s + w.height, 0) / Math.max(1, b.words.length);
+
+  const lines = [...lineMap.values()].map((l) => {
+    l.height = l.maxY - l.minY;
+    l.width = l.maxX - l.minX;
+    l.text = l.words.map((w) => w.text).join(' ');
+    return l;
+  });
+
+  const medianLineHeight = median(lines.map((l) => l.height).filter((h) => h >= 8 && h <= 80));
+
+  // Group lines by (block, par) first, sorted top-to-bottom
+  const parMap = new Map();
+  for (const l of lines) {
+    const pKey = `${l.block}:${l.par}`;
+    if (!parMap.has(pKey)) parMap.set(pKey, []);
+    parMap.get(pKey).push(l);
   }
-  return [...map.values()];
+
+  const segments = [];
+  let nextSegId = 0;
+
+  const pushSeg = (segLines) => {
+    if (!segLines.length) return;
+    const segWords = segLines.flatMap((l) => l.words);
+    const minX = Math.min(...segLines.map((l) => l.minX));
+    const minY = Math.min(...segLines.map((l) => l.minY));
+    const maxX = Math.max(...segLines.map((l) => l.maxX));
+    const maxY = Math.max(...segLines.map((l) => l.maxY));
+    const avgLineHeight = segLines.reduce((s, l) => s + l.height, 0) / segLines.length;
+    const text = segLines.map((l) => l.text).join(' ');
+    const segId = nextSegId++;
+    for (const w of segWords) w._segId = segId;
+    segments.push({
+      segId,
+      block: segLines[0].block,
+      words: segWords,
+      lines: segLines,
+      minX,
+      minY,
+      maxX,
+      maxY,
+      width: maxX - minX,
+      height: maxY - minY,
+      avgLineHeight,
+      text,
+      isDatelineStart: looksLikeStoryDateline(segLines[0].text),
+      isHeadlineCandidate: avgLineHeight >= medianLineHeight * 1.32 && segWords.length <= 28,
+    });
+  };
+
+  for (const parLines of parMap.values()) {
+    parLines.sort((a, b) => a.minY - b.minY);
+    let current = [parLines[0]];
+    for (let i = 1; i < parLines.length; i++) {
+      const prev = parLines[i - 1];
+      const curr = parLines[i];
+      const vGap = curr.minY - prev.maxY;
+      const bigGap = vGap > Math.max(18, Math.min(prev.height, curr.height) * 1.35);
+      const fontJumpToHead = curr.height >= prev.height * 1.42 && curr.words.length <= 12;
+      const fontDropFromHead = prev.height >= curr.height * 1.42 && prev.words.length <= 12;
+      const newDateline = looksLikeStoryDateline(curr.text);
+
+      if (bigGap || fontJumpToHead || fontDropFromHead || newDateline) {
+        pushSeg(current);
+        current = [curr];
+      } else {
+        current.push(curr);
+      }
+    }
+    pushSeg(current);
+  }
+
+  return { segments, medianLineHeight };
 }
 
 function horizontalOverlapRatio(a, b) {
@@ -148,120 +238,192 @@ function horizontalOverlapRatio(a, b) {
   return minW > 0 ? overlap / minW : 0;
 }
 
-function looksLikeUnrelatedStoryStart(text) {
-  const norm = normalizeText(text);
-  // Dateline at the start of a new story, e.g. "గుంటూరు, నవంబరు 28:" or "పట్టాభిపురం, న్యూస్‌టుడే:"
-  return /^[\u0C00-\u0C7F()\s]{2,28},\s*(?:న్యూస్‌టుడే|నవంబరు|డిసెంబరు|జనవరి|ఫిబ్రవరి|మార్చి|ఏప్రిల్|మే|జూన్|జూలై|ఆగస్టు|సెప్టెంబరు|అక్టోబరు)/i.test(
-    norm
-  );
-}
-
 /**
  * Compute a safe bounding box around the matched article/caption without attaching nearby unrelated stories.
  */
 function computeCropBox(words, hits, pageW, pageH) {
   if (!hits.length) return null;
 
-  const blocks = buildBlockSummaries(words);
-  const matchedBlockIds = new Set(hits.map((h) => h.word.block));
-  const matchedBlocks = blocks.filter((b) => matchedBlockIds.has(b.block));
+  const { segments, medianLineHeight } = buildSegmentSummaries(words);
+  const matchedSegIds = new Set(hits.map((h) => h.word._segId).filter((id) => id !== undefined));
+  const matchedSegs = segments.filter((s) => matchedSegIds.has(s.segId));
+  if (!matchedSegs.length) return null;
 
-  // If multiple matched blocks exist, keep those clustered near the primary (largest/exact) matched block
-  matchedBlocks.sort((a, b) => b.words.length - a.words.length);
-  const anchor = matchedBlocks[0];
-  const cluster = matchedBlocks.filter((b) => {
-    const dx = Math.max(0, Math.max(anchor.minX - b.maxX, b.minX - anchor.maxX));
-    const dy = Math.max(0, Math.max(anchor.minY - b.maxY, b.minY - anchor.maxY));
+  // Pick the primary matched segment (preferring exact hit & larger word count)
+  matchedSegs.sort((a, b) => b.words.length - a.words.length);
+  const anchor = matchedSegs[0];
+  const cluster = matchedSegs.filter((s) => {
+    const dx = Math.max(0, Math.max(anchor.minX - s.maxX, s.minX - anchor.maxX));
+    const dy = Math.max(0, Math.max(anchor.minY - s.maxY, s.minY - anchor.maxY));
     return dx <= pageW * 0.35 && dy <= pageH * 0.16;
   });
 
-  // Expand 1 step only from matched cluster blocks (never chain across unrelated blocks)
-  const selectedIds = new Set(cluster.map((b) => b.block));
-  for (const cand of blocks) {
-    if (selectedIds.has(cand.block)) continue;
-    if (looksLikeUnrelatedStoryStart(cand.text)) continue;
+  const selectedIds = new Set(cluster.map((s) => s.segId));
 
-    for (const sel of cluster) {
-      const overlap = horizontalOverlapRatio(sel, cand);
-      if (overlap < 0.55) continue;
-
-      const gapAbove = sel.minY - cand.maxY;
-      const gapBelow = cand.minY - sel.maxY;
-
-      const isHeadlineOrCaptionAbove =
-        gapAbove >= -10 && gapAbove <= 110 && cand.words.length <= 35;
-
-      const isDirectCaptionBelow =
-        gapBelow >= -10 && gapBelow <= 80 && cand.words.length <= 35;
-
-      const isDirectColumnBodyBelow =
-        gapBelow >= -10 && gapBelow <= 45 && overlap >= 0.65 && cand.height <= pageH * 0.15;
-
-      if (isHeadlineOrCaptionAbove || isDirectCaptionBelow || isDirectColumnBodyBelow) {
-        selectedIds.add(cand.block);
-        break;
+  // Step 1: Conservative downward continuation (same column, similar body font, never cross into a new headline or dateline)
+  let added = true;
+  while (added) {
+    added = false;
+    const currentSel = segments.filter((s) => selectedIds.has(s.segId));
+    for (const cand of segments) {
+      if (selectedIds.has(cand.segId)) continue;
+      if (cand.isHeadlineCandidate || cand.isDatelineStart) continue;
+      for (const sel of currentSel) {
+        if (sel.isHeadlineCandidate) continue;
+        const overlap = horizontalOverlapRatio(sel, cand);
+        const gapBelow = cand.minY - sel.maxY;
+        const similarFont = cand.avgLineHeight <= Math.max(sel.avgLineHeight, medianLineHeight) * 1.25;
+        if (overlap >= 0.58 && gapBelow >= -10 && gapBelow <= Math.max(40, medianLineHeight * 1.7) && similarFont && cand.height <= pageH * 0.18) {
+          selectedIds.add(cand.segId);
+          added = true;
+          break;
+        }
       }
     }
   }
 
-  const selected = blocks.filter((b) => selectedIds.has(b.block));
-  let minX = Math.min(...selected.map((b) => b.minX));
-  let minY = Math.min(...selected.map((b) => b.minY));
-  let maxX = Math.max(...selected.map((b) => b.maxX));
-  let maxY = Math.max(...selected.map((b) => b.maxY));
+  // Step 2: Look upward from the topmost selected segment to attach its dateline & headline (and STOP above the headline)
+  let topSel = segments.filter((s) => selectedIds.has(s.segId)).reduce((a, b) => (b.minY < a.minY ? b : a));
 
-  // If the top block in the selection is a photo caption (short text), check if there is a photo
-  // directly above it (no text block within 340px above) and include the photo safely.
-  const topBlock = selected.reduce((best, b) => (b.minY < best.minY ? b : best), selected[0]);
-  if (topBlock && topBlock.words.length <= 35) {
-    const blockersAbove = blocks.filter(
-      (b) =>
-        !selectedIds.has(b.block) &&
-        b.maxY <= topBlock.minY &&
-        b.maxY >= topBlock.minY - 420 &&
-        horizontalOverlapRatio(topBlock, b) >= 0.35
+  // Include immediate dateline/lead-in paragraph right above if topSel isn't already a dateline/headline
+  if (!topSel.isDatelineStart && !topSel.isHeadlineCandidate) {
+    const leadAbove = segments
+      .filter((c) => {
+        if (selectedIds.has(c.segId) || c.isHeadlineCandidate) return false;
+        const gap = topSel.minY - c.maxY;
+        return gap >= -10 && gap <= 65 && horizontalOverlapRatio(topSel, c) >= 0.5 && c.height <= pageH * 0.15;
+      })
+      .sort((a, b) => b.maxY - a.maxY)[0];
+    if (leadAbove) {
+      selectedIds.add(leadAbove.segId);
+      topSel = leadAbove;
+    }
+  }
+
+  // Find headline directly above topSel (either same column or wide multi-column headline spanning over topSel)
+  let headlineSeg = topSel.isHeadlineCandidate ? topSel : null;
+  if (!headlineSeg) {
+    const headCandidates = segments
+      .filter((c) => {
+        if (selectedIds.has(c.segId)) return false;
+        const gap = topSel.minY - c.maxY;
+        if (gap < -10 || gap > 340) return false;
+        const sameCol = horizontalOverlapRatio(topSel, c) >= 0.45 && gap <= 180;
+        const wideSpan = c.isHeadlineCandidate && c.minX <= topSel.minX + 60 && c.maxX >= topSel.minX + 60;
+        return (sameCol || wideSpan) && (c.isHeadlineCandidate || (c.words.length <= 28 && gap <= 120));
+      })
+      .sort((a, b) => b.maxY - a.maxY);
+
+    if (headCandidates.length > 0) {
+      // Ensure no unrelated body text sits between candidate headline and topSel
+      const cand = headCandidates[0];
+      const blockerBetween = segments.some(
+        (b) =>
+          !selectedIds.has(b.segId) &&
+          b.segId !== cand.segId &&
+          b.minY > cand.maxY &&
+          b.maxY < topSel.minY &&
+          horizontalOverlapRatio(topSel, b) >= 0.5 &&
+          b.words.length > 25
+      );
+      if (!blockerBetween) {
+        headlineSeg = cand;
+        selectedIds.add(cand.segId);
+      }
+    }
+  }
+
+  // Step 3: If we have a wide headline (spanning multiple columns), include body/caption segments under its span
+  if (headlineSeg && headlineSeg.width > topSel.width * 1.3) {
+    const bodyMaxY = Math.max(...segments.filter((s) => selectedIds.has(s.segId)).map((s) => s.maxY));
+    for (const cand of segments) {
+      if (selectedIds.has(cand.segId)) continue;
+      if (cand.isHeadlineCandidate) continue;
+      if (cand.minY >= headlineSeg.maxY - 10 && cand.maxY <= bodyMaxY + 40) {
+        const insideHeadSpan = cand.minX >= headlineSeg.minX - 28 && cand.maxX <= headlineSeg.maxX + 28;
+        if (insideHeadSpan && !cand.isDatelineStart) {
+          selectedIds.add(cand.segId);
+        }
+      }
+    }
+  }
+
+  const selected = segments.filter((s) => selectedIds.has(s.segId));
+  let minX = Math.min(...selected.map((s) => s.minX));
+  let minY = Math.min(...selected.map((s) => s.minY));
+  let maxX = Math.max(...selected.map((s) => s.maxX));
+  let maxY = Math.max(...selected.map((s) => s.maxY));
+
+  // If the top selected segment is a photo caption (short text, no headline above), safely include the photo directly above it
+  const finalTop = selected.reduce((best, s) => (s.minY < best.minY ? s : best), selected[0]);
+  if (finalTop && !finalTop.isHeadlineCandidate && finalTop.words.length <= 30) {
+    const blockersAbove = segments.filter(
+      (s) =>
+        !selectedIds.has(s.segId) &&
+        s.maxY <= finalTop.minY &&
+        s.maxY >= finalTop.minY - 420 &&
+        horizontalOverlapRatio(finalTop, s) >= 0.35
     );
     const nearestBlockerBottom = blockersAbove.length
-      ? Math.max(...blockersAbove.map((b) => b.maxY))
-      : topBlock.minY - 270;
-    const photoTop = Math.max(0, nearestBlockerBottom + 10, topBlock.minY - 270);
-    if (topBlock.minY - photoTop >= 110) {
+      ? Math.max(...blockersAbove.map((s) => s.maxY))
+      : finalTop.minY - 270;
+    const photoTop = Math.max(0, nearestBlockerBottom + 8, finalTop.minY - 270);
+    if (finalTop.minY - photoTop >= 110) {
       minY = Math.min(minY, photoTop);
     }
   }
 
-  const totalWords = selected.reduce((s, b) => s + b.words.length, 0);
+  const totalWords = selected.reduce((sum, s) => sum + s.words.length, 0);
   const boxW = maxX - minX;
   const boxH = maxY - minY;
   const isReliableArticle =
-    totalWords >= 12 &&
-    boxW <= pageW * 0.82 &&
+    totalWords >= 10 &&
+    boxW <= pageW * 0.85 &&
     boxH <= pageH * 0.68 &&
-    boxW >= 180 &&
-    boxH >= 60;
+    boxW >= 160 &&
+    boxH >= 55;
 
   if (!isReliableArticle) {
-    // Uncertain boundary: fall back to a readable "Mention crop" centered on the matched words
     const h = hits[0].word;
-    const padX = Math.round(Math.min(340, pageW * 0.16));
-    const padY = Math.round(Math.min(260, pageH * 0.08));
+    const padX = Math.round(Math.min(360, pageW * 0.18));
+    const padY = Math.round(Math.min(280, pageH * 0.09));
     const cx = h.left + h.width / 2;
     const cy = h.top + h.height / 2;
+    const fx = Math.max(0, Math.round(Math.min(cx - padX, minX - 18)));
+    const fy = Math.max(0, Math.round(Math.min(cy - padY, minY - 14)));
+    const fx2 = Math.min(pageW, Math.round(Math.max(cx + padX, maxX + 18)));
+    const fy2 = Math.min(pageH, Math.round(Math.max(cy + padY, maxY + 14)));
     return {
-      x: Math.max(0, Math.round(cx - padX)),
-      y: Math.max(0, Math.round(cy - padY)),
-      w: Math.min(pageW, Math.round(padX * 2)),
-      h: Math.min(pageH, Math.round(padY * 2)),
+      x: fx,
+      y: fy,
+      w: Math.max(80, fx2 - fx),
+      h: Math.max(40, fy2 - fy),
       kind: 'mention_crop',
     };
   }
 
-  const padX = 24;
-  const padY = 16;
+  // Clamp padding so we never clip into adjacent unrelated stories
+  const boxObj = { minX, minY, maxX, maxY, width: boxW, height: boxH };
+  const blockersAbove = segments.filter(
+    (s) => !selectedIds.has(s.segId) && s.maxY <= minY && horizontalOverlapRatio(boxObj, s) >= 0.2
+  );
+  const blockersBelow = segments.filter(
+    (s) => !selectedIds.has(s.segId) && s.minY >= maxY && horizontalOverlapRatio(boxObj, s) >= 0.2
+  );
+
+  const padX = 18;
+  const padY = 12;
+  const clampedMinY = blockersAbove.length
+    ? Math.max(minY - padY, Math.max(...blockersAbove.map((s) => s.maxY)) + 5)
+    : minY - padY;
+  const clampedMaxY = blockersBelow.length
+    ? Math.min(maxY + padY, Math.min(...blockersBelow.map((s) => s.minY)) - 5)
+    : maxY + padY;
+
   const x = Math.max(0, Math.round(minX - padX));
-  const y = Math.max(0, Math.round(minY - padY));
+  const y = Math.max(0, Math.round(clampedMinY));
   const w = Math.min(pageW - x, Math.round(maxX - minX + padX * 2));
-  const h = Math.min(pageH - y, Math.round(maxY - minY + padY * 2));
+  const h = Math.min(pageH - y, Math.round(clampedMaxY - y));
 
   return { x, y, w, h, kind: 'article' };
 }

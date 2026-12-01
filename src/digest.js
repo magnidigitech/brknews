@@ -5,6 +5,7 @@ import { getLatestScanForDate, getMentions, getTelegramDelivery, recordTelegramD
 import { groupMentionsByStory } from './grouping.js';
 
 const DIGEST_DIR = path.resolve(process.cwd(), 'data', 'digests');
+const CLIPPINGS_ROOT = path.resolve(process.cwd(), 'data', 'clippings');
 
 export function buildDigestData(issueDate) {
   const confirmed = groupMentionsByStory(getMentions({ issueDate, reviewStatus: 'confirmed' }));
@@ -142,9 +143,72 @@ async function postTelegramMessage(text) {
   return { sent: true, messageId: data.result?.message_id || null };
 }
 
+async function postTelegramPhoto(filePath, caption) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !chatId) return false;
+
+  const buf = await fs.readFile(filePath);
+  const ext = path.extname(filePath).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : 'image/jpeg';
+  const form = new FormData();
+  form.append('chat_id', chatId);
+  form.append('photo', new Blob([buf], { type: mime }), path.basename(filePath));
+  if (caption) {
+    form.append('caption', caption.slice(0, 1024));
+  }
+
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.description || `Telegram sendPhoto HTTP ${res.status}`);
+  }
+  return true;
+}
+
+async function collectConfirmedClippings(issueDate) {
+  const confirmed = groupMentionsByStory(getMentions({ issueDate, reviewStatus: 'confirmed' }));
+  const items = [];
+  const seenPaths = new Set();
+
+  for (const m of confirmed) {
+    if (!m.clipping_path || seenPaths.has(m.clipping_path)) continue;
+    const resolved = path.resolve(CLIPPINGS_ROOT, m.clipping_path);
+    if (!resolved.startsWith(CLIPPINGS_ROOT + path.sep)) continue;
+    try {
+      const stat = await fs.stat(resolved);
+      if (!stat.isFile() || stat.size < 1000) continue;
+    } catch {
+      continue;
+    }
+    seenPaths.add(m.clipping_path);
+
+    const srcSummary = (m.sources || []).map((s) => s.label).join(' | ') || m.edition;
+    const primaryUrl = m.sources?.[0]?.page_url || m.page_url || '';
+    const captionLines = [`${m.publisher} (${srcSummary})`];
+    if (m.headline) captionLines.push(m.headline);
+    if (primaryUrl) captionLines.push(primaryUrl);
+
+    items.push({
+      relPath: m.clipping_path,
+      filePath: resolved,
+      caption: captionLines.join('\n').slice(0, 1024),
+    });
+  }
+  return items;
+}
+
 export async function deliverTelegramDigest(issueDate, { test = false, force = false } = {}) {
   const text = formatTelegramDigest(issueDate, { test });
-  const digestHash = crypto.createHash('sha256').update(text).digest('hex');
+  const clippings = await collectConfirmedClippings(issueDate);
+  const digestHash = crypto
+    .createHash('sha256')
+    .update(`${text}\n${clippings.map((c) => c.relPath).join(',')}`)
+    .digest('hex');
 
   if (!test && process.env.TELEGRAM_LIVE_DELIVERY !== 'true') {
     return { sent: false, skipped: true, reason: 'TELEGRAM_LIVE_DELIVERY is not enabled (opt-in)', text, digestHash };
@@ -158,10 +222,22 @@ export async function deliverTelegramDigest(issueDate, { test = false, force = f
   }
 
   const res = await postTelegramMessage(text);
-  if (res.sent && !test) {
-    recordTelegramDelivery({ issueDate, digestHash, messageId: res.messageId, status: 'sent' });
+  let photosSent = 0;
+  if (res.sent) {
+    for (const item of clippings) {
+      try {
+        await postTelegramPhoto(item.filePath, item.caption);
+        photosSent++;
+        await new Promise((r) => setTimeout(r, 300));
+      } catch (err) {
+        console.error(`[Telegram photo ${issueDate}] ${item.relPath}:`, err.message);
+      }
+    }
+    if (!test) {
+      recordTelegramDelivery({ issueDate, digestHash, messageId: res.messageId, status: 'sent' });
+    }
   }
-  return { ...res, text, digestHash };
+  return { ...res, photosSent, text, digestHash };
 }
 
 export async function generateAndDeliverDigest(issueDate) {

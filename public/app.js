@@ -614,6 +614,32 @@ document.getElementById('copy-digest-btn')?.addEventListener('click', async () =
   }
 });
 
+document.getElementById('test-telegram-btn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('test-telegram-btn');
+  const dateInput = document.getElementById('issue-date');
+  const date = dateInput?.value || '';
+  if (btn) btn.disabled = true;
+  setBanner('Sending test Telegram digest...', true);
+  try {
+    const res = await fetch('/api/digest/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!data.sent) {
+      setBanner(data.reason || 'Telegram not sent (check TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID).', true);
+    } else {
+      setBanner(`Test Telegram digest sent for ${data.issueDate} (${data.photosSent || 0} clipping photos).`, true);
+    }
+  } catch (err) {
+    setBanner(`Telegram test failed: ${err.message}`, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 function formatPubStatus(status) {
   if (status === 'ok') return { text: 'Connected / OK', cls: 'pill-ok' };
   if (status === 'sign_in_required') return { text: 'Sign-in required', cls: 'pill-warn' };

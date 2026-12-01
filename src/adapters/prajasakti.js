@@ -8,10 +8,10 @@ const DEFAULT_EDITION_NAME = 'Guntur';
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function expectedTitleDate(isoDate) {
+function expectedTitleDates(isoDate) {
   const [yyyy, mm, dd] = isoDate.split('-');
   const mon = MONTHS_SHORT[parseInt(mm, 10) - 1] || '';
-  return `${mon} ${parseInt(dd, 10)}, ${yyyy}`;
+  return [`${mon} ${dd}, ${yyyy}`, `${mon} ${parseInt(dd, 10)}, ${yyyy}`];
 }
 
 async function discoverPages(isoDate, editionSlug = DEFAULT_EDITION_SLUG, editionName = DEFAULT_EDITION_NAME) {
@@ -31,9 +31,9 @@ async function discoverPages(isoDate, editionSlug = DEFAULT_EDITION_SLUG, editio
   );
 
   const title = html.match(/<title>([^<]+)<\/title>/i)?.[1] || '';
-  const expDate = expectedTitleDate(isoDate);
-  if (title && !title.includes(expDate)) {
-    throw new Error(`Displayed issue title "${title}" does not match ${expDate}`);
+  const expDates = expectedTitleDates(isoDate);
+  if (title && !expDates.some((d) => title.includes(d))) {
+    throw new Error(`Displayed issue title "${title}" does not match ${expDates[0]}`);
   }
 
   const rawUrls = [

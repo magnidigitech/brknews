@@ -89,6 +89,7 @@ function publisherCacheDir(publisher) {
   if (p.includes('journalist')) return 'journalistfile';
   if (p.includes('good morning')) return 'goodmorningandhra';
   if (p.includes('great andhra') || p.includes('greatandhra')) return 'greatandhra';
+  if (p.includes('hans india') || p.includes('thehansindia')) return 'thehansindia';
   return null;
 }
 

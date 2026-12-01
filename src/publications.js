@@ -101,6 +101,15 @@ export const SUPPORTED_CATALOG = {
       { editionId: '13', editionName: 'Main Edition', editionSlug: 'main-edition', sourceUrl: 'https://epaper.greatandhra.com/' },
     ],
   },
+  thehansindia: {
+    publisher: 'The Hans India',
+    adapterKey: 'thehansindia',
+    requiresAuth: false,
+    language: 'English',
+    editions: [
+      { editionId: '4', editionName: 'VIJAYAWADA', editionSlug: 'Vijayawada', sourceUrl: 'https://epaper.thehansindia.com/Home/Index?eid=4' },
+    ],
+  },
 };
 
 export function parseEditionUrl(rawUrl) {
@@ -239,6 +248,18 @@ export function parseEditionUrl(rawUrl) {
       editionId: '13',
       editionSlug: 'main-edition',
       editionName: 'Main Edition',
+      sourceUrl: rawUrl,
+      requiresAuth: false,
+      language: 'English',
+    };
+  }
+  if (host.includes('thehansindia.com')) {
+    return {
+      publisher: 'The Hans India',
+      adapterKey: 'thehansindia',
+      editionId: eid || '4',
+      editionSlug: 'Vijayawada',
+      editionName: eid === '4' || !eid ? 'VIJAYAWADA' : `Edition ${eid}`,
       sourceUrl: rawUrl,
       requiresAuth: false,
       language: 'English',

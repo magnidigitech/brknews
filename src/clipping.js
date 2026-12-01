@@ -25,6 +25,7 @@ function publisherSlug(publisher) {
   if (p.includes('journalist')) return 'journalistfile';
   if (p.includes('good morning')) return 'goodmorningandhra';
   if (p.includes('great andhra') || p.includes('greatandhra')) return 'greatandhra';
+  if (p.includes('hans india') || p.includes('thehansindia')) return 'thehansindia';
   return p.replace(/[^a-z0-9_-]/g, '') || 'other';
 }
 

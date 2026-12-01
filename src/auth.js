@@ -59,6 +59,9 @@ function buildEditionCheckUrl(pub, isoDate) {
     const edition = pub.edition_slug || pub.edition_name || 'Guntur Main';
     return `https://epaper.prabhanews.com/viewer/?date=${isoDate}&section=${encodeURIComponent(section)}&edition=${encodeURIComponent(edition)}&page=1`;
   }
+  if (pub.adapter_key === 'thehansindia') {
+    return `https://epaper.thehansindia.com/Home/Index?eid=${pub.edition_id || '4'}&edate=${slashDate}`;
+  }
   return pub.source_url;
 }
 

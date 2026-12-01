@@ -22,6 +22,7 @@ import { scanSurya, scanVaartha, scanJournalistFile, scanGoodMorningAndhra } fro
 import { scanPrajasakti } from './adapters/prajasakti.js';
 import { scanPrabhanews } from './adapters/prabhanews.js';
 import { scanGreatAndhra } from './adapters/greatandhra.js';
+import { scanTheHansIndia } from './adapters/thehansindia.js';
 import { generateAndDeliverDigest } from './digest.js';
 
 let activeScan = null;
@@ -275,6 +276,7 @@ export async function runScan(issueDate, { scanId: providedScanId, triggerType =
     journalistfile: scanJournalistFile,
     goodmorningandhra: scanGoodMorningAndhra,
     greatandhra: scanGreatAndhra,
+    thehansindia: scanTheHansIndia,
   };
 
   try {

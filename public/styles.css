@@ -1266,3 +1266,64 @@ dialog::backdrop {
     width: 100%;
   }
 }
+
+/* E-Papers Today tab */
+.epapers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.epaper-link-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.epaper-link-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.epaper-link-pub {
+  font-size: 1rem;
+  color: var(--ink-blue, #14365d);
+}
+
+.epaper-link-ed {
+  font-size: 0.84rem;
+  color: var(--muted, #52606d);
+}
+
+.epaper-link-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.epaper-link-meta {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted, #52606d);
+}
+
+.epaper-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  .epapers-grid {
+    grid-template-columns: 1fr;
+  }
+}

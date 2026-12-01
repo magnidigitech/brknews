@@ -33,7 +33,7 @@ function saveStorageStateSecurely(adapterKey, state) {
   return target;
 }
 
-function buildEditionCheckUrl(pub, isoDate) {
+export function buildEditionCheckUrl(pub, isoDate) {
   const slashDate = toSlashDate(isoDate);
   if (pub.adapter_key === 'eenadu') {
     return `https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${pub.edition_id || '10'}`;

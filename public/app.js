@@ -480,6 +480,46 @@ async function loadDashboard(date) {
   populateHistoryPaperFilter(allHistoryItems, data.publications || []);
   renderHistoryTable();
 
+  // E-Papers Today
+  const epapers = data.epapersToday || [];
+  const epBadge = document.getElementById('badge-epapers');
+  if (epBadge) epBadge.textContent = epapers.length;
+  const epDateEl = document.getElementById('epapers-date-label');
+  if (epDateEl) epDateEl.textContent = formatReadableDate(data.selectedDate);
+  const epGrid = document.getElementById('epapers-today-grid');
+  if (epGrid) {
+    epGrid.innerHTML = epapers
+      .map((ep) => {
+        const statusPill = ep.scan_status === 'not_published'
+          ? '<span class="pill pill-warn">Not published today</span>'
+          : ep.access_status === 'sign_in_required'
+            ? '<span class="pill pill-warn">Sign-in required</span>'
+            : ep.enabled
+              ? '<span class="pill pill-ok">Enabled</span>'
+              : '<span class="pill">Disabled</span>';
+        const scanInfo = ep.pages_discovered > 0
+          ? `${ep.pages_scanned}/${ep.pages_discovered} pages scanned`
+          : (ep.scan_message || 'Direct link to publisher reader');
+        return `
+          <article class="epaper-link-card">
+            <div class="epaper-link-head">
+              <div>
+                <strong class="epaper-link-pub">${esc(ep.publisher)}</strong>
+                <div class="epaper-link-ed">${esc(ep.edition_name)}</div>
+              </div>
+              <div class="epaper-link-pills">
+                <span class="pill">${esc(ep.language || 'Telugu')}</span>
+                ${statusPill}
+              </div>
+            </div>
+            <p class="epaper-link-meta">${esc(scanInfo)}</p>
+            <a class="btn btn-primary btn-sm epaper-open-btn" href="${esc(ep.url)}" target="_blank" rel="noopener noreferrer">Open E-Paper ${EXT_ICON}</a>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
   // Source status
   const srcList = document.getElementById('source-status-list');
   if (data.scanStatus?.sources?.length) {

@@ -20,7 +20,13 @@ import { todayKolkataIso } from './adapters/utils.js';
 import { buildDigestData, deliverTelegramDigest } from './digest.js';
 import { groupMentionsByStory } from './grouping.js';
 import { SUPPORTED_CATALOG, validatePastedEdition } from './publications.js';
-import { openPublisherLoginWindow, checkPublisherConnection, disconnectPublisher, importAuthSession } from './auth.js';
+import {
+  openPublisherLoginWindow,
+  checkPublisherConnection,
+  disconnectPublisher,
+  importAuthSession,
+  buildEditionCheckUrl,
+} from './auth.js';
 
 const PORT = Number(process.env.PORT || 3080);
 const UPLOAD_DIR = path.resolve(process.cwd(), 'data', 'uploads');
@@ -233,6 +239,26 @@ app.get('/api/dashboard', (req, res) => {
     }
   }
 
+  const publications = listPublications();
+  const epapersToday = publications.map((pub) => {
+    const src = (scanStatus?.sources || []).find(
+      (s) => s.publisher === pub.publisher && (!s.edition || s.edition === pub.edition_name || s.edition.replace(/_/g, ' ') === pub.edition_name)
+    ) || (scanStatus?.sources || []).find((s) => s.publisher === pub.publisher);
+    return {
+      id: pub.id,
+      publisher: pub.publisher,
+      edition_name: pub.edition_name,
+      language: pub.language || 'Telugu',
+      enabled: Boolean(pub.enabled),
+      access_status: pub.access_status,
+      url: src?.sampleUrl || buildEditionCheckUrl(pub, selectedDate),
+      scan_status: src?.status || null,
+      scan_message: src?.message || null,
+      pages_scanned: src?.pages_scanned ?? null,
+      pages_discovered: src?.pages_discovered ?? null,
+    };
+  });
+
   res.json({
     todayDate,
     selectedDate,
@@ -245,7 +271,8 @@ app.get('/api/dashboard', (req, res) => {
     recentScans,
     emptyState,
     digest: buildDigestData(selectedDate),
-    publications: listPublications(),
+    publications,
+    epapersToday,
     catalog: SUPPORTED_CATALOG,
   });
 });

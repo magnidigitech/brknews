@@ -24,6 +24,10 @@ export const OCR_CONFIG_VERSION = 'tel+eng-v2-fast-fallback';
 async function runTesseract(absPath, psm, lang = 'tel+eng') {
   const env = { ...process.env, OMP_THREAD_LIMIT: '1' };
   if (TESSDATA_DIR) env.TESSDATA_PREFIX = TESSDATA_DIR;
+  const signal = ocrContext.getStore()?.signal;
+  if (signal?.aborted) {
+    throw Object.assign(new Error('Scan stopped by user'), { name: 'ScanAbortedError' });
+  }
   const { stdout } = await execFileAsync(
     'tesseract',
     [absPath, 'stdout', '-l', lang, '--psm', String(psm)],
@@ -31,6 +35,7 @@ async function runTesseract(absPath, psm, lang = 'tel+eng') {
       env,
       maxBuffer: 25 * 1024 * 1024,
       timeout: 90000,
+      ...(signal ? { signal } : {}),
     }
   );
   return stdout || '';
@@ -202,7 +207,14 @@ export async function downloadAndOcrImage(imageUrl, cachePath, referer, { layere
     };
     if (referer) headers.Referer = referer;
 
-    const res = await fetch(imageUrl, { headers, signal: AbortSignal.timeout(30000) });
+    const ctxSignal = ocrContext.getStore()?.signal;
+    if (ctxSignal?.aborted) {
+      throw Object.assign(new Error('Scan stopped by user'), { name: 'ScanAbortedError' });
+    }
+    const fetchSignal = ctxSignal
+      ? AbortSignal.any([AbortSignal.timeout(30000), ctxSignal])
+      : AbortSignal.timeout(30000);
+    const res = await fetch(imageUrl, { headers, signal: fetchSignal });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} downloading ${imageUrl}`);
     }
@@ -245,8 +257,10 @@ export async function mapWithPool(items, concurrency, workerFn) {
   const effectiveConcurrency = Math.min(concurrency || defaultLimit, defaultLimit);
   const results = new Array(items.length);
   let nextIdx = 0;
+  const signal = ocrContext.getStore()?.signal;
   const workers = Array.from({ length: Math.min(effectiveConcurrency, items.length) }, async () => {
     while (true) {
+      if (signal?.aborted) break;
       const i = nextIdx++;
       if (i >= items.length) break;
       results[i] = await workerFn(items[i], i);

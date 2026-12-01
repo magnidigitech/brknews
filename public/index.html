@@ -76,6 +76,7 @@
                 <div class="progress-meta">
                   <span id="progress-elapsed" class="progress-elapsed"></span>
                   <span id="progress-counts" class="progress-counts"></span>
+                  <button type="button" id="stop-scan-btn" class="btn btn-danger btn-sm" hidden>Stop scan</button>
                 </div>
               </div>
               <progress id="scan-progress-bar" aria-labelledby="progress-headline"></progress>
@@ -195,6 +196,7 @@
                 <div class="progress-meta">
                   <span id="exclusive-progress-elapsed" class="progress-elapsed"></span>
                   <span id="exclusive-progress-counts" class="progress-counts"></span>
+                  <button type="button" id="stop-exclusive-scan-btn" class="btn btn-danger btn-sm" hidden>Stop scan</button>
                 </div>
               </div>
               <progress id="exclusive-progress-bar" aria-labelledby="exclusive-progress-headline"></progress>
@@ -383,6 +385,15 @@
       <a id="clipping-modal-download" href="#" download class="btn btn-primary btn-sm">Download clipping</a>
       <a id="clipping-modal-original" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open original page</a>
     </div>
+  </dialog>
+
+  <dialog id="stop-scan-dialog" class="dialog-card stop-scan-dialog" aria-labelledby="stop-scan-title">
+    <h1 id="stop-scan-title" class="dialog-title">Stop current scan?</h1>
+    <p class="dialog-copy">Any newspapers and pages already scanned will be kept, but remaining papers will be skipped.</p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" class="btn btn-secondary" autofocus>Keep scanning</button>
+      <button value="confirm" class="btn btn-danger">Stop scan</button>
+    </form>
   </dialog>
 
   <script type="module" src="/app.js"></script>

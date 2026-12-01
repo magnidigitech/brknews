@@ -1572,3 +1572,24 @@ dialog::backdrop {
   font-size: 0.85rem;
   color: #b91c1c;
 }
+
+.btn-danger {
+  background: #b91c1c;
+  color: #fff;
+  border-color: #991b1b;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #991b1b;
+}
+
+.stop-scan-dialog {
+  max-width: 420px;
+}
+
+.dialog-copy {
+  margin: 0.5rem 0 1.25rem;
+  color: var(--muted, #52606d);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}

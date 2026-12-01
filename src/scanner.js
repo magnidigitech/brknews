@@ -35,7 +35,21 @@ export function isScanRunning() {
 }
 
 export function getActiveScanInfo() {
-  return activeScan;
+  if (!activeScan) return null;
+  const { scanId, issueDate, triggerType, startedAt, progress, stopRequested } = activeScan;
+  return { scanId, issueDate, triggerType, startedAt, progress, stopRequested: Boolean(stopRequested) };
+}
+
+export function stopActiveScan() {
+  if (!activeScan) {
+    return { ok: false, stopped: false, reason: 'No scan is currently running.' };
+  }
+  activeScan.stopRequested = true;
+  activeScan.progress.headlineMessage = 'Stopping scan…';
+  activeScan.progress.updatedAt = new Date().toISOString();
+  updateScanProgress(activeScan.scanId, activeScan.progress);
+  activeScan.abortController?.abort(Object.assign(new Error('Scan stopped by user'), { name: 'ScanAbortedError' }));
+  return { ok: true, stopped: true, scanId: activeScan.scanId, issueDate: activeScan.issueDate };
 }
 
 function buildInitialProgress(scanId, issueDate, startedAt, targetPubs = []) {
@@ -186,7 +200,8 @@ export async function runScan(
   const scanId = providedScanId || crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const progress = buildInitialProgress(scanId, issueDate, startedAt, targetPubs);
-  activeScan = { scanId, issueDate, triggerType, startedAt, progress };
+  const abortController = new AbortController();
+  activeScan = { scanId, issueDate, triggerType, startedAt, progress, abortController, stopRequested: false };
   createScan({ id: scanId, issueDate, triggerType });
   updateScanProgress(scanId, progress);
 
@@ -320,8 +335,9 @@ export async function runScan(
         : Boolean(exclusiveKeywords) || triggerType !== 'scheduled';
 
   try {
-    await runWithOcrOptions({ fastOnly }, async () => {
+    await runWithOcrOptions({ fastOnly, signal: abortController.signal }, async () => {
       for (const pub of targetPubs) {
+        if (abortController.signal.aborted) break;
         const adapterFn = ADAPTERS[pub.adapter_key];
         if (!adapterFn) continue;
 
@@ -394,13 +410,17 @@ export async function runScan(
       })),
     };
 
-    progress.phase = 'finished';
-    progress.headlineMessage = formatFinalStatus(summary, sourceResults);
+    const wasAborted = abortController.signal.aborted;
+    const finalStatus = wasAborted ? 'stopped' : overallStatus;
+    progress.phase = wasAborted ? 'stopped' : 'finished';
+    progress.headlineMessage = wasAborted
+      ? `Scan stopped (${totalScanned} page(s) processed, ${exactCount} confirmed, ${reviewCount} review).`
+      : formatFinalStatus(summary, sourceResults);
     progress.finishedAt = new Date().toISOString();
     progress.updatedAt = progress.finishedAt;
 
-    finishScan({ id: scanId, status: overallStatus, summary, progress });
-    if (!exclusiveKeywords) {
+    finishScan({ id: scanId, status: finalStatus, summary, progress });
+    if (!exclusiveKeywords && !wasAborted) {
       await generateAndDeliverDigest(issueDate);
       if (process.env.AUTO_SYNC_REMOTE === 'true' && process.env.REMOTE_SYNC_URL) {
         pushScanToRemote(issueDate).catch((err) => {
@@ -408,18 +428,22 @@ export async function runScan(
         });
       }
     }
-    return { scanId, issueDate, status: overallStatus, summary, sourceResults };
+    return { scanId, issueDate, status: finalStatus, summary, sourceResults };
   } catch (err) {
-    progress.phase = 'failed';
-    progress.headlineMessage = `Scan failed: ${err.message}`;
+    const wasAborted = abortController.signal.aborted || err?.name === 'ScanAbortedError';
+    progress.phase = wasAborted ? 'stopped' : 'failed';
+    progress.headlineMessage = wasAborted ? 'Scan stopped by user.' : `Scan failed: ${err.message}`;
     progress.finishedAt = new Date().toISOString();
     progress.updatedAt = progress.finishedAt;
     finishScan({
       id: scanId,
-      status: 'failed',
-      summary: { error: err.message },
+      status: wasAborted ? 'stopped' : 'failed',
+      summary: { error: err.message, exactCount, reviewCount },
       progress,
     });
+    if (wasAborted) {
+      return { scanId, issueDate, status: 'stopped', summary: { exactCount, reviewCount }, sourceResults };
+    }
     throw err;
   } finally {
     activeScan = null;

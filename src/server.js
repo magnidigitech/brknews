@@ -19,7 +19,7 @@ import {
   setPublicationEnabled,
   getScannedPagesForDate,
 } from './db.js';
-import { runScan, startScan, scanUploadedFile, isScanRunning, getActiveScanInfo } from './scanner.js';
+import { runScan, startScan, stopActiveScan, scanUploadedFile, isScanRunning, getActiveScanInfo } from './scanner.js';
 import { matchExclusiveKeywords, getDefaultKeywordsSummary } from './matcher.js';
 import { importScanBundle, pushScanToRemote } from './sync.js';
 import { discoverCapitalVoiceIssue } from './adapters/capitalvoice.js';
@@ -539,6 +539,14 @@ app.post('/api/scan', (req, res) => {
     bypassCache: Boolean(req.body?.bypassCache),
   });
   res.status(202).json({ accepted: true, scanId, issueDate });
+});
+
+app.post('/api/scan/stop', (_req, res) => {
+  const result = stopActiveScan();
+  if (!result.stopped) {
+    return res.status(409).json(result);
+  }
+  res.json(result);
 });
 
 app.get('/api/scans/:scanId', (req, res) => {

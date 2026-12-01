@@ -312,6 +312,15 @@ function renderProgressPanel(scanInfo) {
   progressPanel.hidden = false;
   const entries = Object.entries(p.publishers || {});
 
+  const stopBtn = document.getElementById('stop-scan-btn');
+  if (stopBtn) {
+    stopBtn.hidden = !isRunning;
+    if (isRunning && !scanInfo.stopRequested) {
+      stopBtn.disabled = false;
+      stopBtn.textContent = 'Stop scan';
+    }
+  }
+
   if (isRunning) {
     progressRunningView.hidden = false;
     progressCollapsedView.hidden = true;
@@ -349,6 +358,7 @@ function renderProgressPanel(scanInfo) {
     const dur = formatDurationCompact(startedAt, finishedAt);
 
     const parts = [`${scanned} of ${total} pages scanned`];
+    if (scanInfo.status === 'stopped' || p.phase === 'stopped') parts.unshift('Stopped');
     if (failed > 0) parts.push(`${failed} failed`);
     for (const [name, info] of entries) {
       if (info.status === 'access_required') parts.push(`${name}: sign-in required`);
@@ -941,6 +951,41 @@ document.getElementById('clipping-modal')?.addEventListener('click', (e) => {
   if (e.target === e.currentTarget) e.currentTarget.close();
 });
 
+const stopScanDialog = document.getElementById('stop-scan-dialog');
+function openStopScanDialog() {
+  if (!stopScanDialog) return;
+  stopScanDialog.returnValue = '';
+  stopScanDialog.showModal();
+}
+document.getElementById('stop-scan-btn')?.addEventListener('click', openStopScanDialog);
+document.getElementById('stop-exclusive-scan-btn')?.addEventListener('click', openStopScanDialog);
+
+stopScanDialog?.addEventListener('close', async () => {
+  const choice = stopScanDialog.returnValue;
+  stopScanDialog.returnValue = '';
+  if (choice !== 'confirm') return;
+
+  for (const id of ['stop-scan-btn', 'stop-exclusive-scan-btn']) {
+    const b = document.getElementById(id);
+    if (b) {
+      b.disabled = true;
+      b.textContent = 'Stopping…';
+    }
+  }
+  setBanner('Stopping current scan…', true);
+  try {
+    const res = await fetch('/api/scan/stop', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) {
+      setBanner(data.reason || data.error || 'No scan is currently running.', true);
+    } else {
+      setBanner('Stop requested — finishing current step and saving scanned pages…', true);
+    }
+  } catch (err) {
+    setBanner(`Failed to stop scan: ${err.message}`, true);
+  }
+});
+
 uploadForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const submitBtn = document.getElementById('upload-submit-btn');
@@ -1232,8 +1277,16 @@ function renderExclusiveProgress(scanInfo) {
 
   const p = scanInfo.progress;
   const isRunning = scanInfo.status === 'running';
+  const stopExBtn = document.getElementById('stop-exclusive-scan-btn');
   panel.hidden = false;
   if (spinner) spinner.hidden = !isRunning;
+  if (stopExBtn) {
+    stopExBtn.hidden = !isRunning;
+    if (isRunning && !scanInfo.stopRequested) {
+      stopExBtn.disabled = false;
+      stopExBtn.textContent = 'Stop scan';
+    }
+  }
   if (headline) headline.textContent = p.headlineMessage || 'Scanning…';
   if (elapsed) elapsed.textContent = formatElapsed(p.startedAt, isRunning ? null : p.finishedAt);
   if (counts) {

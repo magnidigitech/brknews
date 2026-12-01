@@ -4,6 +4,9 @@ import multer from 'multer';
 import cron from 'node-cron';
 import fs from 'node:fs';
 import path from 'node:path';
+if (fs.existsSync('.env')) {
+  process.loadEnvFile('.env');
+}
 import {
   getMentions,
   getLatestScanForDate,

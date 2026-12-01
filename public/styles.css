@@ -216,7 +216,7 @@ a:focus-visible,
 .progress-collapsed-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 0.5rem 1rem;
 }
@@ -230,6 +230,11 @@ a:focus-visible,
   font-size: 0.88rem;
 }
 
+.progress-details[open] {
+  flex: 1 0 100%;
+  width: 100%;
+}
+
 .progress-details summary {
   cursor: pointer;
   color: var(--accent);
@@ -237,7 +242,10 @@ a:focus-visible,
 }
 
 .progress-details[open] .progress-publishers {
-  margin-block-start: 0.65rem;
+  margin-block-start: 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.45rem;
 }
 
 .status-banner {
@@ -486,6 +494,11 @@ progress#scan-progress-bar::-moz-progress-bar {
 .coverage-header .progress-panel {
   margin-block-end: 0;
   flex: 1 1 360px;
+}
+
+.coverage-header:has(.progress-details[open]) .progress-panel,
+.coverage-header:has(#progress-running-view:not([hidden])) .progress-panel {
+  flex: 1 0 100%;
 }
 
 .panel-intro {
@@ -1592,4 +1605,36 @@ dialog::backdrop {
   color: var(--muted, #52606d);
   font-size: 0.92rem;
   line-height: 1.45;
+}
+
+.pub-title-with-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.pub-logo {
+  display: inline-block;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background: #fff;
+  padding: 2px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.pub-logo-xs {
+  width: 22px;
+  height: 22px;
+}
+
+.pub-logo-sm {
+  width: 30px;
+  height: 24px;
+}
+
+.pub-logo-md {
+  width: 44px;
+  height: 30px;
 }

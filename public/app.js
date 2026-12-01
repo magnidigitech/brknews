@@ -129,6 +129,29 @@ function highlightMatchedName(rawText) {
 
 const EXT_ICON = `<svg class="ext-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6.5 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3"/><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5 7.5 8.5"/></svg>`;
 
+const PUBLISHER_LOGOS = {
+  'Eenadu': '/logos/eenadu.png',
+  'ABN Andhra Jyothy': '/logos/andhrajyothy.png',
+  'Sakshi': '/logos/sakshi.jpg',
+  'Visalaandhra': '/logos/visalaandhra.png',
+  'Surya': '/logos/surya.png',
+  'Vaartha': '/logos/vaartha.png',
+  'Prajasakti': '/logos/prajasakti.svg',
+  'Andhra Prabha': '/logos/prabhanews.png',
+  'Journalist File': '/logos/journalistfile.webp',
+  'Good Morning Andhra': '/logos/goodmorningandhra.png',
+  'Great Andhra': '/logos/greatandhra.png',
+  'The Hans India': '/logos/thehansindia.png',
+  'Andhra Patrika': '/logos/andhrapatrika.png',
+  'Capital Voice': '/logos/capitalvoice.png',
+};
+
+function renderPublisherLogo(publisher, size = 'sm') {
+  const src = PUBLISHER_LOGOS[publisher];
+  if (!src) return '';
+  return `<img class="pub-logo pub-logo-${size}" src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'">`;
+}
+
 function renderMentionCard(m, { showReviewButtons = false } = {}) {
   const pillClass = m.review_status === 'confirmed' ? 'pill-ok' : 'pill-warn';
   const pillText = m.review_status === 'confirmed' ? 'Confirmed' : 'Needs Review';
@@ -209,7 +232,7 @@ function renderMentionCard(m, { showReviewButtons = false } = {}) {
   return `
     <article class="mention-card">
       <div class="mention-meta">
-        <span class="mention-publisher">${esc(m.publisher)}</span>
+        <span class="mention-publisher pub-title-with-logo">${renderPublisherLogo(m.publisher, 'sm')}<span>${esc(m.publisher)}</span></span>
         <span class="pill ${pillClass}">${pillText}</span>
       </div>
       ${m.headline ? `<h3 class="mention-headline">${esc(m.headline)}</h3>` : ''}
@@ -282,11 +305,11 @@ function formatDurationCompact(startedAt, finishedAt) {
 }
 
 function formatPublisherLiveLine(name, info) {
-  // Show each page count once (avoid repeating X/Y on both left and right)
+  const logo = renderPublisherLogo(name, 'xs');
   const msg = info.message || info.status || '';
-  if (info.status === 'pending') return `<span><strong>${esc(name)}</strong>: Waiting…</span>`;
-  if (info.status === 'discovering') return `<span><strong>${esc(name)}</strong>: Finding pages…</span>`;
-  if (info.status === 'access_required') return `<span><strong>${esc(name)}</strong>: Sign-in required</span>`;
+  if (info.status === 'pending') return `<span class="pub-title-with-logo">${logo}<span><strong>${esc(name)}</strong>: Waiting…</span></span>`;
+  if (info.status === 'discovering') return `<span class="pub-title-with-logo">${logo}<span><strong>${esc(name)}</strong>: Finding pages…</span></span>`;
+  if (info.status === 'access_required') return `<span class="pub-title-with-logo">${logo}<span><strong>${esc(name)}</strong>: Sign-in required</span></span>`;
   const exact = info.exact || 0;
   const review = info.review || 0;
   const isDone = info.status === 'ok' || info.status === 'partial';
@@ -295,7 +318,7 @@ function formatPublisherLiveLine(name, info) {
   if (review > 0) mentionParts.push(`<strong style="color:#92400e;">${review} needs review</strong>`);
   if (isDone && exact === 0 && review === 0) mentionParts.push(`<span style="color:var(--muted);">0 mentions</span>`);
   const suffix = mentionParts.length ? ` · ${mentionParts.join(' · ')}` : '';
-  return `<span><strong>${esc(name)}</strong>: ${esc(msg)}${suffix}</span>`;
+  return `<span class="pub-title-with-logo">${logo}<span><strong>${esc(name)}</strong>: ${esc(msg)}${suffix}</span></span>`;
 }
 
 function renderProgressPanel(scanInfo) {
@@ -539,9 +562,12 @@ async function loadDashboard(date) {
         return `
           <article class="epaper-link-card">
             <div class="epaper-link-head">
-              <div>
-                <strong class="epaper-link-pub">${esc(ep.publisher)}</strong>
-                <div class="epaper-link-ed">${esc(ep.edition_name)}</div>
+              <div class="pub-title-with-logo">
+                ${renderPublisherLogo(ep.publisher, 'md')}
+                <div>
+                  <strong class="epaper-link-pub">${esc(ep.publisher)}</strong>
+                  <div class="epaper-link-ed">${esc(ep.edition_name)}</div>
+                </div>
               </div>
               <div class="epaper-link-pills">
                 <span class="pill">${esc(ep.language || 'Telugu')}</span>
@@ -690,9 +716,12 @@ function renderPublications(pubs) {
       return `
         <div class="source-card">
           <div class="source-card-head">
-            <div>
-              <strong>${esc(p.publisher)}</strong> · ${esc(p.edition_name)}
-              ${p.edition_id ? `<small style="color:var(--muted)">(eid=${esc(p.edition_id)})</small>` : ''}
+            <div class="pub-title-with-logo">
+              ${renderPublisherLogo(p.publisher, 'sm')}
+              <div>
+                <strong>${esc(p.publisher)}</strong> · ${esc(p.edition_name)}
+                ${p.edition_id ? `<small style="color:var(--muted)">(eid=${esc(p.edition_id)})</small>` : ''}
+              </div>
             </div>
             <div>
               <span class="pill">${esc(p.language || 'Telugu')}</span>

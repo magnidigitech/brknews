@@ -1398,3 +1398,140 @@ dialog::backdrop {
     grid-template-columns: 1fr;
   }
 }
+
+/* Mac Spotlight-style full-page Exclusive Search */
+.spotlight-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.spotlight-hero {
+  padding: 24px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+}
+
+.spotlight-title {
+  margin: 0 0 4px;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink-blue, #14365d);
+}
+
+.spotlight-sub {
+  margin: 0 0 16px;
+  font-size: 0.9rem;
+  color: var(--muted, #52606d);
+}
+
+.spotlight-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  background: #f8f7f4;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 12px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.spotlight-bar:focus-within {
+  background: #fff;
+  border-color: var(--ink-blue, #14365d);
+  box-shadow: 0 0 0 3px rgba(20, 54, 93, 0.12);
+}
+
+.spotlight-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--muted, #64748b);
+  flex-shrink: 0;
+}
+
+.spotlight-input {
+  flex: 1 1 280px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--text, #102a43);
+  outline: none;
+}
+
+.spotlight-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.spotlight-date {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  font-size: 0.86rem;
+  color: var(--text, #102a43);
+}
+
+.spotlight-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.spotlight-term-pill {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #e8eef6;
+  color: var(--ink-blue, #14365d);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.spotlight-progress {
+  margin-top: 16px;
+}
+
+.spotlight-status {
+  margin-top: 12px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--muted, #52606d);
+}
+
+.keywords-defaults-disclosure {
+  padding: 14px 18px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.keywords-defaults-disclosure summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-blue, #14365d);
+}
+
+@media (max-width: 720px) {
+  .spotlight-hero {
+    padding: 16px;
+  }
+  .spotlight-actions {
+    width: 100%;
+  }
+  .spotlight-date {
+    flex: 1 1 130px;
+  }
+}

@@ -232,6 +232,7 @@ export async function runScan(
             headline: em.headline,
             excerpt: em.excerpt,
           });
+          progress.exclusiveMatches = exclusiveMatches;
           emitEvent({ type: 'mention_found', publisher: pageRes.publisher, matchType: 'exact' });
         }
         onProgress?.({ scanId, issueDate, pageRes });

@@ -149,33 +149,57 @@
       </section>
 
       <section role="tabpanel" id="panel-keywords" aria-labelledby="tab-keywords" hidden class="tab-panel">
-        <div class="keywords-layout">
-          <div class="exclusive-box">
-            <h2 class="section-heading">Exclusive Search</h2>
-            <p class="panel-intro">Enter comma-separated words to search directly across newspapers — ignoring default keywords.</p>
-            <form id="exclusive-search-form" class="exclusive-form">
-              <div class="form-field">
-                <label for="exclusive-keywords-input">Keywords (comma-separated)</label>
-                <input type="text" id="exclusive-keywords-input" placeholder="e.g. Amaravati, Polavaram, మిర్చి" required>
-              </div>
-              <div class="exclusive-controls-row">
-                <div class="form-field">
-                  <label for="exclusive-date-input">Issue date</label>
-                  <input type="date" id="exclusive-date-input">
+        <div class="spotlight-shell">
+          <div class="spotlight-hero">
+            <h2 class="spotlight-title">Exclusive Search</h2>
+            <p class="spotlight-sub">Search any comma-separated names or phrases directly across all newspapers — independent of default keywords.</p>
+
+            <form id="exclusive-search-form" class="spotlight-form">
+              <div class="spotlight-bar">
+                <svg class="spotlight-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <circle cx="9" cy="9" r="6.2"/>
+                  <path d="M13.8 13.8 17.5 17.5" stroke-linecap="round"/>
+                </svg>
+                <input
+                  type="text"
+                  id="exclusive-keywords-input"
+                  class="spotlight-input"
+                  placeholder="Type comma-separated keywords (e.g. భాష్యం సాకేత్ రామ్, Bhashyam Saketh Ram, Amaravati)…"
+                  required
+                >
+                <div class="spotlight-actions">
+                  <input type="date" id="exclusive-date-input" class="spotlight-date" aria-label="Issue date">
+                  <button type="submit" id="exclusive-search-btn" class="btn btn-primary btn-sm">Search Scanned</button>
+                  <button type="button" id="exclusive-live-scan-btn" class="btn btn-secondary btn-sm">Live Scan</button>
                 </div>
-                <button type="submit" id="exclusive-search-btn" class="btn btn-primary btn-sm">Search Scanned Pages</button>
-                <button type="button" id="exclusive-live-scan-btn" class="btn btn-secondary btn-sm">Live Scan Exclusive</button>
               </div>
+              <div id="exclusive-terms-preview" class="spotlight-terms" aria-live="polite"></div>
             </form>
-            <div id="exclusive-search-status" class="upload-result" role="status" aria-live="polite"></div>
-            <div id="exclusive-search-results" class="cards-grid" style="margin-top: 14px;"></div>
+
+            <section id="exclusive-progress-panel" class="progress-panel spotlight-progress" aria-label="Exclusive scan progress" hidden>
+              <div class="progress-head">
+                <div class="progress-title-row">
+                  <span id="exclusive-spinner" class="spinner" aria-hidden="true"></span>
+                  <strong id="exclusive-progress-headline" role="status" aria-live="polite">Preparing exclusive scan…</strong>
+                </div>
+                <div class="progress-meta">
+                  <span id="exclusive-progress-elapsed" class="progress-elapsed"></span>
+                  <span id="exclusive-progress-counts" class="progress-counts"></span>
+                </div>
+              </div>
+              <progress id="exclusive-progress-bar" aria-labelledby="exclusive-progress-headline"></progress>
+              <ul id="exclusive-progress-publishers" class="progress-publishers"></ul>
+            </section>
+
+            <div id="exclusive-search-status" class="spotlight-status" role="status" aria-live="polite"></div>
           </div>
 
-          <div class="keywords-defaults-card">
-            <h2 class="section-heading">Default Monitored Keywords</h2>
-            <p class="panel-intro">Active terms used by daily scans, Needs Review routing, and Telegram digests.</p>
-            <div id="keywords-defaults-box"></div>
-          </div>
+          <div id="exclusive-search-results" class="cards-grid"></div>
+
+          <details class="keywords-defaults-disclosure">
+            <summary>Default Monitored Keywords (Daily Scan &amp; Telegram Digest)</summary>
+            <div id="keywords-defaults-box" style="margin-top: 14px;"></div>
+          </details>
         </div>
       </section>
 

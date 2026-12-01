@@ -1133,11 +1133,64 @@ function renderExclusiveResults(results, keywords) {
     .join('');
 }
 
+function updateExclusiveTermsPreview() {
+  const input = document.getElementById('exclusive-keywords-input');
+  const box = document.getElementById('exclusive-terms-preview');
+  if (!input || !box) return;
+  const terms = input.value
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+  box.innerHTML = terms.length
+    ? terms.map((t) => `<span class="spotlight-term-pill">${esc(t)}</span>`).join('')
+    : '';
+}
+
+document.getElementById('exclusive-keywords-input')?.addEventListener('input', updateExclusiveTermsPreview);
+
+function renderExclusiveProgress(scanInfo) {
+  const panel = document.getElementById('exclusive-progress-panel');
+  const spinner = document.getElementById('exclusive-spinner');
+  const headline = document.getElementById('exclusive-progress-headline');
+  const elapsed = document.getElementById('exclusive-progress-elapsed');
+  const counts = document.getElementById('exclusive-progress-counts');
+  const bar = document.getElementById('exclusive-progress-bar');
+  const pubsList = document.getElementById('exclusive-progress-publishers');
+  if (!panel || !scanInfo?.progress) return;
+
+  const p = scanInfo.progress;
+  const isRunning = scanInfo.status === 'running';
+  panel.hidden = false;
+  if (spinner) spinner.hidden = !isRunning;
+  if (headline) headline.textContent = p.headlineMessage || 'Scanning…';
+  if (elapsed) elapsed.textContent = formatElapsed(p.startedAt, isRunning ? null : p.finishedAt);
+  if (counts) {
+    counts.textContent = p.totalDiscovered > 0
+      ? `${p.processedPages} of ${p.totalDiscovered} pages processed`
+      : 'Discovering…';
+  }
+  if (bar) {
+    if (p.totalDiscovered > 0) {
+      bar.max = p.totalDiscovered;
+      bar.value = p.processedPages;
+    } else {
+      bar.removeAttribute('value');
+    }
+  }
+  if (pubsList) {
+    pubsList.innerHTML = Object.entries(p.publishers || {})
+      .map(([name, info]) => `<li class="progress-pub-row">${formatPublisherLiveLine(name, info)}</li>`)
+      .join('');
+  }
+}
+
 document.getElementById('exclusive-search-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const keywords = document.getElementById('exclusive-keywords-input')?.value?.trim() || '';
   const date = document.getElementById('exclusive-date-input')?.value || currentDate;
   const statusEl = document.getElementById('exclusive-search-status');
+  const progressPanel = document.getElementById('exclusive-progress-panel');
+  if (progressPanel) progressPanel.hidden = true;
   if (!keywords) return;
   statusEl.textContent = 'Searching scanned pages…';
   try {
@@ -1152,7 +1205,7 @@ document.getElementById('exclusive-search-form')?.addEventListener('submit', asy
       return;
     }
     statusEl.textContent = data.totalPagesSearched === 0
-      ? `No scanned pages stored for ${data.date} yet. Click "Live Scan Exclusive" to scan directly.`
+      ? `No scanned pages stored for ${data.date} yet. Click "Live Scan" to scan directly.`
       : `Searched ${data.totalPagesSearched} scanned page(s) for ${data.date} — ${data.results.length} match(es).`;
     renderExclusiveResults(data.results, keywords);
   } catch (err) {
@@ -1165,12 +1218,14 @@ document.getElementById('exclusive-live-scan-btn')?.addEventListener('click', as
   const date = document.getElementById('exclusive-date-input')?.value || currentDate;
   const statusEl = document.getElementById('exclusive-search-status');
   const btn = document.getElementById('exclusive-live-scan-btn');
+  const resultsEl = document.getElementById('exclusive-search-results');
   if (!keywords) {
     statusEl.textContent = 'Please enter comma-separated keywords first.';
     return;
   }
   btn.disabled = true;
-  statusEl.textContent = `Starting live exclusive scan for "${keywords}" on ${date}…`;
+  if (resultsEl) resultsEl.innerHTML = '';
+  statusEl.textContent = '';
   try {
     const res = await fetch('/api/exclusive-search', {
       method: 'POST',
@@ -1183,19 +1238,27 @@ document.getElementById('exclusive-live-scan-btn')?.addEventListener('click', as
       btn.disabled = false;
       return;
     }
-    const poll = setInterval(async () => {
+    let lastMatchesCount = -1;
+    const pollOnce = async () => {
       try {
         const s = await fetch(`/api/scans/${encodeURIComponent(data.scanId)}`).then((r) => r.json());
-        statusEl.textContent = s.progress?.headlineMessage || 'Scanning…';
+        renderExclusiveProgress(s);
+        const liveMatches = s.summary?.exclusiveMatches || s.progress?.exclusiveMatches || [];
+        if (liveMatches.length !== lastMatchesCount && liveMatches.length > 0) {
+          lastMatchesCount = liveMatches.length;
+          renderExclusiveResults(liveMatches, keywords);
+        }
         if (s.status !== 'running') {
           clearInterval(poll);
           btn.disabled = false;
-          const matches = s.summary?.exclusiveMatches || [];
-          statusEl.textContent = `Live exclusive scan finished (${s.summary?.totalScanned || 0} pages) — ${matches.length} match(es).`;
-          renderExclusiveResults(matches, keywords);
+          const finalMatches = s.summary?.exclusiveMatches || liveMatches;
+          statusEl.textContent = `Live exclusive scan finished · ${s.summary?.totalScanned || 0} pages scanned · ${finalMatches.length} match(es).`;
+          renderExclusiveResults(finalMatches, keywords);
         }
       } catch {}
-    }, 2000);
+    };
+    pollOnce();
+    const poll = setInterval(pollOnce, 2000);
   } catch (err) {
     statusEl.textContent = `Error: ${err.message}`;
     btn.disabled = false;

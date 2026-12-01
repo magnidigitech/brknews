@@ -251,7 +251,7 @@ app.get('/api/dashboard', (req, res) => {
       language: pub.language || 'Telugu',
       enabled: Boolean(pub.enabled),
       access_status: pub.access_status,
-      url: src?.sampleUrl || buildEditionCheckUrl(pub, selectedDate),
+      url: src?.sampleUrl || `/api/epapers/open?pubId=${pub.id}&date=${encodeURIComponent(selectedDate)}`,
       scan_status: src?.status || null,
       scan_message: src?.message || null,
       pages_scanned: src?.pages_scanned ?? null,
@@ -275,6 +275,110 @@ app.get('/api/dashboard', (req, res) => {
     epapersToday,
     catalog: SUPPORTED_CATALOG,
   });
+});
+
+app.get('/api/epapers/open', async (req, res) => {
+  const pubId = Number(req.query.pubId);
+  const isoDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : todayKolkataIso();
+  const pub = getPublicationById(pubId);
+  if (!pub) return res.status(404).send('Publication not found');
+
+  const scanStatus = getLatestScanForDate(isoDate);
+  const src = (scanStatus?.sources || []).find(
+    (s) => s.publisher === pub.publisher && (!s.edition || s.edition === pub.edition_name || s.edition.replace(/_/g, ' ') === pub.edition_name)
+  ) || (scanStatus?.sources || []).find((s) => s.publisher === pub.publisher);
+  if (src?.sampleUrl) {
+    return res.redirect(src.sampleUrl);
+  }
+
+  const [yyyy, mm, dd] = isoDate.split('-');
+  const slashDate = `${dd}/${mm}/${yyyy}`;
+  const dashDate = `${dd}-${mm}-${yyyy}`;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const archSlug = `${dd}-${months[parseInt(mm, 10) - 1] || 'Jan'}-${yyyy}`;
+
+  try {
+    if (pub.adapter_key === 'eenadu') {
+      const eid = pub.edition_id || '10';
+      const r = await fetch(
+        `https://epaper.eenadu.net/Home/GetAllpages?editionid=${encodeURIComponent(eid)}&editiondate=${encodeURIComponent(slashDate)}&IsMag=0`,
+        { headers: { 'User-Agent': 'Mozilla/5.0', Referer: `https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${eid}` }, signal: AbortSignal.timeout(10000) }
+      );
+      if (r.ok) {
+        const list = await r.json();
+        if (!Array.isArray(list) || list.length === 0) {
+          return res.status(404).type('text/plain').send(`Eenadu (${pub.edition_name}) does not have an archive issue available for ${isoDate}.`);
+        }
+        return res.redirect(`https://epaper.eenadu.net/Home/Index?date=${slashDate}&eid=${eid}&pid=${list[0].PageId}`);
+      }
+      return res.redirect(buildEditionCheckUrl(pub, isoDate));
+    }
+
+    if (pub.adapter_key === 'thehansindia') {
+      const eid = pub.edition_id || '4';
+      const r = await fetch(
+        `https://epaper.thehansindia.com/Home/GetAllpages?editionid=${encodeURIComponent(eid)}&editiondate=${encodeURIComponent(slashDate)}`,
+        { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(10000) }
+      );
+      if (r.ok) {
+        const list = await r.json();
+        if (!Array.isArray(list) || list.length === 0) {
+          return res.status(404).type('text/plain').send(`The Hans India (${pub.edition_name}) has no issue available for ${isoDate}.`);
+        }
+        return res.redirect(`https://epaper.thehansindia.com/Home/ArticleView?eid=${eid}&edate=${slashDate}&pgid=${list[0].PageId}`);
+      }
+      return res.redirect(buildEditionCheckUrl(pub, isoDate));
+    }
+
+    if (pub.adapter_key === 'greatandhra') {
+      const eid = pub.edition_id || '13';
+      const r = await fetch(`https://epaper.greatandhra.com/api/publications/${encodeURIComponent(eid)}/issues`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (r.ok) {
+        const issues = await r.json();
+        const issue =
+          issues.find((i) => String(i.title || '').trim() === dashDate) ||
+          issues.find((i) => String(i.publishedDate || '').slice(0, 10) === isoDate);
+        if (!issue) {
+          return res.status(404).type('text/plain').send(`Great Andhra (${pub.edition_name}) is weekly and has no issue published for ${isoDate}.`);
+        }
+        return res.redirect(`https://epaper.greatandhra.com/read/${issue.id}?page=1`);
+      }
+      return res.redirect(pub.source_url);
+    }
+
+    if (['surya', 'vaartha', 'journalistfile', 'goodmorningandhra'].includes(pub.adapter_key)) {
+      if (pub.adapter_key === 'journalistfile' && new Date(`${isoDate}T00:00:00Z`).getUTCDay() === 0) {
+        return res.status(404).type('text/plain').send(`Journalist File is not published on Sundays (${isoDate}).`);
+      }
+      const baseMap = {
+        surya: 'https://www.suryaepaper.com',
+        vaartha: 'https://epaper.vaartha.com',
+        journalistfile: 'https://www.journalistfile.com/epaper',
+        goodmorningandhra: 'https://epaper.goodmorningandhraonline.com',
+      };
+      const base = baseMap[pub.adapter_key];
+      const archHtml = await fetch(`${base}/archive/date/${archSlug}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(10000),
+      }).then((r) => (r.ok ? r.text() : ''));
+      const candidates = [...new Set([...archHtml.matchAll(/href="([^"]*\/view\/\d+\/[^"]+)"/gi)].map((m) => new URL(m[1], base).toString()))];
+      const slugHint = (pub.edition_slug || '').toLowerCase();
+      const preferred =
+        candidates.find((u) => slugHint && u.toLowerCase().includes(slugHint)) ||
+        candidates[0];
+      if (preferred) {
+        return res.redirect(preferred);
+      }
+      return res.status(404).type('text/plain').send(`${pub.publisher} (${pub.edition_name}) has no archive issue found for ${isoDate}.`);
+    }
+
+    return res.redirect(buildEditionCheckUrl(pub, isoDate));
+  } catch (err) {
+    return res.status(502).type('text/plain').send(`Could not resolve ${pub.publisher} for ${isoDate}: ${err.message}`);
+  }
 });
 
 app.get('/api/publications', (_req, res) => {

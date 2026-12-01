@@ -502,9 +502,9 @@ async function ensureCompositePageImage({ pubSlug, issueDate, pageId, imageUrl, 
   const hasJpg = fsSync.existsSync(jpgPath);
   const hasPng = fsSync.existsSync(pngPath);
 
-  // For publishers with separate photo (.jpg) + transparent text (.png) layers (Eenadu, AJ),
+  // For publishers with separate photo (.jpg) + transparent text (.png) layers (Eenadu, AJ, Sakshi),
   // composite the crisp .png text over the .jpg background using ffmpeg.
-  if (hasJpg && hasPng && (pubSlug === 'eenadu' || pubSlug === 'andhrajyothy')) {
+  if (hasJpg && hasPng && (pubSlug === 'eenadu' || pubSlug === 'andhrajyothy' || pubSlug === 'sakshi')) {
     if (!fsSync.existsSync(compositePath)) {
       const pngDims = await getImageDimensions(pngPath);
       if (pngDims.width >= 600 && pngDims.height >= 600) {

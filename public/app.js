@@ -1133,6 +1133,52 @@ function renderExclusiveResults(results, keywords) {
     .join('');
 }
 
+function syncExclusiveLockUI() {
+  const token = sessionStorage.getItem('exclusive_search_token') || '';
+  const lockEl = document.getElementById('exclusive-lock-screen');
+  const unlockedEl = document.getElementById('exclusive-unlocked-view');
+  if (lockEl) lockEl.hidden = Boolean(token);
+  if (unlockedEl) unlockedEl.hidden = !token;
+}
+
+document.getElementById('tab-keywords')?.addEventListener('click', () => {
+  syncExclusiveLockUI();
+  if (!sessionStorage.getItem('exclusive_search_token')) {
+    setTimeout(() => document.getElementById('exclusive-password-input')?.focus(), 50);
+  }
+});
+
+document.getElementById('exclusive-unlock-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pwInput = document.getElementById('exclusive-password-input');
+  const errEl = document.getElementById('exclusive-unlock-error');
+  const btn = document.getElementById('exclusive-unlock-btn');
+  if (errEl) errEl.textContent = '';
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/exclusive-search/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: pwInput?.value || '' }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      if (errEl) errEl.textContent = data.error || 'Incorrect password.';
+      pwInput?.select();
+      return;
+    }
+    sessionStorage.setItem('exclusive_search_token', data.token);
+    if (pwInput) pwInput.value = '';
+    syncExclusiveLockUI();
+  } catch (err) {
+    if (errEl) errEl.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+syncExclusiveLockUI();
+
 function updateExclusiveTermsPreview() {
   const input = document.getElementById('exclusive-keywords-input');
   const box = document.getElementById('exclusive-terms-preview');
@@ -1196,9 +1242,17 @@ document.getElementById('exclusive-search-form')?.addEventListener('submit', asy
   try {
     const res = await fetch('/api/exclusive-search', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-exclusive-token': sessionStorage.getItem('exclusive_search_token') || '',
+      },
       body: JSON.stringify({ date, keywords, liveScan: false }),
     });
+    if (res.status === 401) {
+      sessionStorage.removeItem('exclusive_search_token');
+      syncExclusiveLockUI();
+      return;
+    }
     const data = await res.json();
     if (!res.ok) {
       statusEl.textContent = `Error: ${data.error || 'Search failed'}`;
@@ -1229,9 +1283,18 @@ document.getElementById('exclusive-live-scan-btn')?.addEventListener('click', as
   try {
     const res = await fetch('/api/exclusive-search', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-exclusive-token': sessionStorage.getItem('exclusive_search_token') || '',
+      },
       body: JSON.stringify({ date, keywords, liveScan: true }),
     });
+    if (res.status === 401) {
+      sessionStorage.removeItem('exclusive_search_token');
+      syncExclusiveLockUI();
+      btn.disabled = false;
+      return;
+    }
     const data = await res.json();
     if (!res.ok) {
       statusEl.textContent = `Error: ${data.error || 'Could not start exclusive scan'}`;

@@ -149,7 +149,17 @@
       </section>
 
       <section role="tabpanel" id="panel-keywords" aria-labelledby="tab-keywords" hidden class="tab-panel">
-        <div class="spotlight-shell">
+        <div id="exclusive-lock-screen" class="spotlight-lock-card">
+          <h2 class="spotlight-title">Exclusive Search Locked</h2>
+          <p class="spotlight-sub">Enter the Exclusive Search password to access custom keyword searches.</p>
+          <form id="exclusive-unlock-form" class="spotlight-unlock-form">
+            <input type="password" id="exclusive-password-input" class="spotlight-lock-input" placeholder="Enter password" autocomplete="current-password" required>
+            <button type="submit" id="exclusive-unlock-btn" class="btn btn-primary btn-sm">Unlock</button>
+          </form>
+          <div id="exclusive-unlock-error" class="spotlight-lock-error" role="alert"></div>
+        </div>
+
+        <div id="exclusive-unlocked-view" class="spotlight-shell" hidden>
           <div class="spotlight-hero">
             <h2 class="spotlight-title">Exclusive Search</h2>
             <p class="spotlight-sub">Search any comma-separated names or phrases directly across all newspapers — independent of default keywords.</p>

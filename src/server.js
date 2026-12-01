@@ -626,7 +626,40 @@ app.get('/api/keywords', (_req, res) => {
   });
 });
 
+const EXCLUSIVE_PASSWORD = process.env.EXCLUSIVE_SEARCH_PASSWORD || 'Qwerty@4689';
+const EXCLUSIVE_SECRET = crypto.createHash('sha256').update(`exclusive:${EXCLUSIVE_PASSWORD}:${process.env.APP_AUTH_PASS || 'local'}`).digest();
+
+function signExclusiveToken() {
+  const ts = String(Date.now());
+  const sig = crypto.createHmac('sha256', EXCLUSIVE_SECRET).update(ts).digest('hex');
+  return `${ts}.${sig}`;
+}
+
+function verifyExclusiveToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  const [ts, sig] = token.split('.');
+  if (!ts || !sig) return false;
+  const expected = crypto.createHmac('sha256', EXCLUSIVE_SECRET).update(ts).digest('hex');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+app.post('/api/exclusive-search/unlock', (req, res) => {
+  const pw = String(req.body?.password || '');
+  const a = Buffer.from(pw, 'utf8');
+  const b = Buffer.from(EXCLUSIVE_PASSWORD, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: 'Incorrect password.' });
+  }
+  return res.json({ ok: true, token: signExclusiveToken() });
+});
+
 app.post('/api/exclusive-search', (req, res) => {
+  const token = req.headers['x-exclusive-token'];
+  if (!verifyExclusiveToken(token)) {
+    return res.status(401).json({ error: 'Exclusive Search password required.' });
+  }
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date) ? req.body.date : todayKolkataIso();
   const keywords = String(req.body?.keywords || '').trim();
   if (!keywords) {

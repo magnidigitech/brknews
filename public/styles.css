@@ -1505,7 +1505,9 @@ dialog::backdrop {
 }
 
 .spotlight-progress[hidden],
-.progress-panel[hidden] {
+.progress-panel[hidden],
+.spotlight-shell[hidden],
+.spotlight-lock-card[hidden] {
   display: none !important;
 }
 
@@ -1539,4 +1541,34 @@ dialog::backdrop {
   .spotlight-date {
     flex: 1 1 130px;
   }
+}
+
+.spotlight-lock-card {
+  max-width: 460px;
+  margin: 28px auto;
+  padding: 24px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+}
+
+.spotlight-unlock-form {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.spotlight-lock-input {
+  flex: 1 1 auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.spotlight-lock-error {
+  margin-top: 10px;
+  font-size: 0.85rem;
+  color: #b91c1c;
 }

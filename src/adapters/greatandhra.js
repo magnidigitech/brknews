@@ -33,7 +33,7 @@ async function discoverIssuePages(isoDate, editionId = DEFAULT_EDITION_ID, editi
     issues.find((i) => String(i.publishedDate || '').slice(0, 10) === isoDate);
 
   if (!issue || !issue.pageCount) {
-    throw new Error(`No issue found for ${editionName} on ${isoDate}`);
+    return { notPublished: true, message: `No weekly issue published for ${isoDate}` };
   }
 
   const pages = [];
@@ -102,6 +102,30 @@ export async function scanGreatAndhra(
       edition: editionName,
       status: 'unavailable',
       message: msg,
+      pagesDiscovered: 0,
+      pagesScanned: 0,
+      pagesFailed: 0,
+      pageIds: [],
+      sampleUrl: null,
+    };
+  }
+
+  if (discovered?.notPublished) {
+    onEvent?.({
+      type: 'source_done',
+      publisher: PUBLISHER,
+      edition: editionName,
+      status: 'not_published',
+      message: discovered.message,
+      pagesDiscovered: 0,
+      pagesScanned: 0,
+      pagesFailed: 0,
+    });
+    return {
+      publisher: PUBLISHER,
+      edition: editionName,
+      status: 'not_published',
+      message: discovered.message,
       pagesDiscovered: 0,
       pagesScanned: 0,
       pagesFailed: 0,

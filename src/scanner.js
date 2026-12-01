@@ -11,9 +11,10 @@ import {
   getPublicationById,
   updatePublicationStatus,
 } from './db.js';
-import { matchMentions, matchRegions, normalizeText } from './matcher.js';
+import { matchMentions, matchRegions, matchExclusiveKeywords, normalizeText } from './matcher.js';
 import { runLayeredOcrOnImage, pdfToImages } from './ocr.js';
 import { generateMentionClipping } from './clipping.js';
+import { pushScanToRemote } from './sync.js';
 import { scanEenadu } from './adapters/eenadu.js';
 import { scanAndhraJyothy } from './adapters/andhrajyothy.js';
 import { scanSakshi } from './adapters/sakshi.js';
@@ -150,12 +151,12 @@ function applyProgressEvent(progress, ev) {
 /**
  * Start a scan in the background and immediately return { scanId, issueDate }.
  */
-export function startScan(issueDate, { triggerType = 'manual', bypassCache = false, publicationId = null } = {}) {
+export function startScan(issueDate, { triggerType = 'manual', bypassCache = false, publicationId = null, exclusiveKeywords = null } = {}) {
   if (activeScan) {
     throw new Error(`A scan is already running for ${activeScan.issueDate}`);
   }
   const scanId = crypto.randomUUID();
-  runScan(issueDate, { scanId, triggerType, bypassCache, publicationId }).catch((err) => {
+  runScan(issueDate, { scanId, triggerType, bypassCache, publicationId, exclusiveKeywords }).catch((err) => {
     console.error(`[Scan ${scanId} ${issueDate}] failed:`, err);
   });
   return { scanId, issueDate };
@@ -164,7 +165,10 @@ export function startScan(issueDate, { triggerType = 'manual', bypassCache = fal
 /**
  * Run a full daily/manual scan (or single-publication test scan) for a given ISO date (YYYY-MM-DD).
  */
-export async function runScan(issueDate, { scanId: providedScanId, triggerType = 'manual', bypassCache = false, publicationId = null, onProgress } = {}) {
+export async function runScan(
+  issueDate,
+  { scanId: providedScanId, triggerType = 'manual', bypassCache = false, publicationId = null, exclusiveKeywords = null, onProgress } = {}
+) {
   if (activeScan) {
     throw new Error(`A scan is already running for ${activeScan.issueDate}`);
   }
@@ -191,6 +195,7 @@ export async function runScan(issueDate, { scanId: providedScanId, triggerType =
 
   let exactCount = 0;
   let reviewCount = 0;
+  const exclusiveMatches = [];
   const sourceResults = [];
 
   const handlePageResult = async (pageRes) => {
@@ -206,10 +211,32 @@ export async function runScan(issueDate, { scanId: providedScanId, triggerType =
       status: pageRes.status,
       ocrChars: pageRes.text ? pageRes.text.length : 0,
       textPreview: preview,
+      fullText: pageRes.text || null,
       error: pageRes.error,
     });
 
     if (pageRes.status === 'ok' && (pageRes.text || pageRes.regions?.length)) {
+      if (exclusiveKeywords) {
+        const em = matchExclusiveKeywords(pageRes.text || '', exclusiveKeywords);
+        if (em.matched) {
+          exactCount++;
+          exclusiveMatches.push({
+            publisher: pageRes.publisher,
+            edition: pageRes.edition,
+            issue_date: pageRes.issueDate,
+            page_id: pageRes.pageId,
+            page_label: pageRes.pageLabel,
+            page_url: pageRes.pageUrl,
+            matched_keyword: em.matchedKeyword,
+            headline: em.headline,
+            excerpt: em.excerpt,
+          });
+          emitEvent({ type: 'mention_found', publisher: pageRes.publisher, matchType: 'exact' });
+        }
+        onProgress?.({ scanId, issueDate, pageRes });
+        return;
+      }
+
       const m = pageRes.regions?.length
         ? matchRegions(pageRes.regions)
         : matchMentions(pageRes.text);
@@ -340,6 +367,7 @@ export async function runScan(issueDate, { scanId: providedScanId, triggerType =
       totalFailed,
       exactCount,
       reviewCount,
+      exclusiveMatches: exclusiveKeywords ? exclusiveMatches : undefined,
       allSourcesOk,
       sources: sourceResults.map((s) => ({
         publisher: s.publisher,
@@ -357,7 +385,14 @@ export async function runScan(issueDate, { scanId: providedScanId, triggerType =
     progress.updatedAt = progress.finishedAt;
 
     finishScan({ id: scanId, status: overallStatus, summary, progress });
-    await generateAndDeliverDigest(issueDate);
+    if (!exclusiveKeywords) {
+      await generateAndDeliverDigest(issueDate);
+      if (process.env.AUTO_SYNC_REMOTE === 'true' && process.env.REMOTE_SYNC_URL) {
+        pushScanToRemote(issueDate).catch((err) => {
+          console.error(`[Auto-sync ${issueDate}] failed:`, err.message);
+        });
+      }
+    }
     return { scanId, issueDate, status: overallStatus, summary, sourceResults };
   } catch (err) {
     progress.phase = 'failed';

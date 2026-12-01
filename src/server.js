@@ -14,8 +14,11 @@ import {
   getPublicationById,
   upsertPublication,
   setPublicationEnabled,
+  getScannedPagesForDate,
 } from './db.js';
 import { runScan, startScan, scanUploadedFile, isScanRunning, getActiveScanInfo } from './scanner.js';
+import { matchExclusiveKeywords, getDefaultKeywordsSummary } from './matcher.js';
+import { importScanBundle, pushScanToRemote } from './sync.js';
 import { todayKolkataIso } from './adapters/utils.js';
 import { buildDigestData, deliverTelegramDigest } from './digest.js';
 import { groupMentionsByStory } from './grouping.js';
@@ -50,7 +53,7 @@ const upload = multer({
 });
 
 const app = express();
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 // Optional app-level Basic Auth protecting the entire dashboard and API
 if (process.env.APP_AUTH_USER && process.env.APP_AUTH_PASS) {
@@ -600,6 +603,74 @@ app.post('/api/digest/test', async (req, res) => {
     res.json({ ok: true, issueDate: date, ...result });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/keywords', (_req, res) => {
+  res.json({
+    defaults: getDefaultKeywordsSummary(),
+    remoteSyncConfigured: Boolean(process.env.REMOTE_SYNC_URL),
+    remoteSyncUrl: process.env.REMOTE_SYNC_URL || '',
+  });
+});
+
+app.post('/api/exclusive-search', (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date) ? req.body.date : todayKolkataIso();
+  const keywords = String(req.body?.keywords || '').trim();
+  if (!keywords) {
+    return res.status(400).json({ error: 'Please enter one or more comma-separated keywords.' });
+  }
+
+  if (req.body?.liveScan) {
+    if (isScanRunning()) {
+      return res.status(409).json({ error: 'A scan is already in progress', activeScan: getActiveScanInfo() });
+    }
+    const { scanId } = startScan(date, { triggerType: 'exclusive', exclusiveKeywords: keywords });
+    return res.status(202).json({ accepted: true, scanId, issueDate: date });
+  }
+
+  const pages = getScannedPagesForDate(date);
+  const results = [];
+  for (const p of pages) {
+    const text = p.full_text || p.text_preview || '';
+    if (!text) continue;
+    const m = matchExclusiveKeywords(text, keywords);
+    if (m.matched) {
+      results.push({
+        publisher: p.publisher,
+        edition: p.edition,
+        issue_date: p.issue_date,
+        page_id: p.page_id,
+        page_label: p.page_label,
+        page_url: p.page_url,
+        matched_keyword: m.matchedKeyword,
+        headline: m.headline,
+        excerpt: m.excerpt,
+      });
+    }
+  }
+  return res.json({ date, keywords, totalPagesSearched: pages.length, results });
+});
+
+app.post('/api/sync/import', async (req, res) => {
+  try {
+    const result = await importScanBundle(req.body);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/sync/push', async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date) ? req.body.date : todayKolkataIso();
+  const remoteUrl = req.body?.remoteUrl?.trim() || process.env.REMOTE_SYNC_URL;
+  const username = req.body?.username?.trim() || process.env.REMOTE_SYNC_USER || process.env.APP_AUTH_USER;
+  const password = req.body?.password || process.env.REMOTE_SYNC_PASS || process.env.APP_AUTH_PASS;
+  try {
+    const result = await pushScanToRemote(date, { remoteUrl, username, password });
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
   }
 });
 

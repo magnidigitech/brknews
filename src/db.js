@@ -206,6 +206,12 @@ try {
   // Column already exists
 }
 
+try {
+  db.exec(`ALTER TABLE scanned_pages ADD COLUMN full_text TEXT;`);
+} catch {
+  // Column already exists
+}
+
 // Idempotently ensure Great Andhra exists with language='English'
 {
   const now = new Date().toISOString();
@@ -354,14 +360,15 @@ export function upsertScannedPage({
   status,
   ocrChars,
   textPreview,
+  fullText,
   error,
 }) {
   const now = new Date().toISOString();
   db.prepare(`
     INSERT INTO scanned_pages (
       publisher, edition, issue_date, page_id, page_label, page_url, image_url,
-      status, ocr_chars, text_preview, error, scanned_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      status, ocr_chars, text_preview, full_text, error, scanned_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(publisher, edition, issue_date, page_id) DO UPDATE SET
       page_label = excluded.page_label,
       page_url = excluded.page_url,
@@ -369,6 +376,7 @@ export function upsertScannedPage({
       status = excluded.status,
       ocr_chars = excluded.ocr_chars,
       text_preview = excluded.text_preview,
+      full_text = COALESCE(excluded.full_text, scanned_pages.full_text),
       error = excluded.error,
       scanned_at = excluded.scanned_at
   `).run(
@@ -382,9 +390,16 @@ export function upsertScannedPage({
     status,
     ocrChars || 0,
     textPreview || null,
+    fullText || null,
     error || null,
     now
   );
+}
+
+export function getScannedPagesForDate(issueDate) {
+  return db
+    .prepare(`SELECT * FROM scanned_pages WHERE issue_date = ? ORDER BY publisher ASC, edition ASC, id ASC`)
+    .all(issueDate);
 }
 
 export function upsertMention({

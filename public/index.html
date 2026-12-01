@@ -43,6 +43,9 @@
         <button type="button" role="tab" id="tab-epapers" aria-selected="false" data-panel="panel-epapers">
           E-Papers <span class="badge" id="badge-epapers">0</span>
         </button>
+        <button type="button" role="tab" id="tab-keywords" aria-selected="false" data-panel="panel-keywords">
+          Keywords
+        </button>
         <button type="button" role="tab" id="tab-status" aria-selected="false" data-panel="panel-status">
           Scan Status &amp; Upload
         </button>
@@ -145,6 +148,37 @@
         <div id="epapers-today-grid" class="epapers-grid"></div>
       </section>
 
+      <section role="tabpanel" id="panel-keywords" aria-labelledby="tab-keywords" hidden class="tab-panel">
+        <div class="keywords-layout">
+          <div class="exclusive-box">
+            <h2 class="section-heading">Exclusive Search</h2>
+            <p class="panel-intro">Enter comma-separated words to search directly across newspapers — ignoring default keywords.</p>
+            <form id="exclusive-search-form" class="exclusive-form">
+              <div class="form-field">
+                <label for="exclusive-keywords-input">Keywords (comma-separated)</label>
+                <input type="text" id="exclusive-keywords-input" placeholder="e.g. Amaravati, Polavaram, మిర్చి" required>
+              </div>
+              <div class="exclusive-controls-row">
+                <div class="form-field">
+                  <label for="exclusive-date-input">Issue date</label>
+                  <input type="date" id="exclusive-date-input">
+                </div>
+                <button type="submit" id="exclusive-search-btn" class="btn btn-primary btn-sm">Search Scanned Pages</button>
+                <button type="button" id="exclusive-live-scan-btn" class="btn btn-secondary btn-sm">Live Scan Exclusive</button>
+              </div>
+            </form>
+            <div id="exclusive-search-status" class="upload-result" role="status" aria-live="polite"></div>
+            <div id="exclusive-search-results" class="cards-grid" style="margin-top: 14px;"></div>
+          </div>
+
+          <div class="keywords-defaults-card">
+            <h2 class="section-heading">Default Monitored Keywords</h2>
+            <p class="panel-intro">Active terms used by daily scans, Needs Review routing, and Telegram digests.</p>
+            <div id="keywords-defaults-box"></div>
+          </div>
+        </div>
+      </section>
+
       <section role="tabpanel" id="panel-status" aria-labelledby="tab-status" hidden class="tab-panel">
         <div class="status-grid">
           <div>
@@ -158,6 +192,33 @@
             <div id="digest-box" class="empty-box">
               <pre id="digest-markdown" style="white-space:pre-wrap; margin:0 0 0.75rem; font-family:inherit; font-size:0.88rem;"></pre>
               <button type="button" id="copy-digest-btn" class="btn btn-secondary btn-sm">Copy digest</button>
+            </div>
+
+            <h2 class="section-heading" style="margin-block-start: 2rem;">Push Local Scan to Hostinger</h2>
+            <div class="empty-box">
+              <p class="panel-intro" style="margin-top:0;">Run scans fast on your Mac and push results (mentions, clippings, coverage) to Hostinger while keeping Hostinger independent.</p>
+              <form id="sync-hostinger-form" class="sync-form">
+                <div class="form-field">
+                  <label for="sync-remote-url">Hostinger URL</label>
+                  <input type="url" id="sync-remote-url" value="https://news.bhashyamramakrishna.in" required>
+                </div>
+                <div class="exclusive-controls-row">
+                  <div class="form-field">
+                    <label for="sync-username">Username</label>
+                    <input type="text" id="sync-username" placeholder="APP_AUTH_USER">
+                  </div>
+                  <div class="form-field">
+                    <label for="sync-password">Password</label>
+                    <input type="password" id="sync-password" placeholder="APP_AUTH_PASS">
+                  </div>
+                  <div class="form-field">
+                    <label for="sync-date-input">Issue date</label>
+                    <input type="date" id="sync-date-input">
+                  </div>
+                </div>
+                <button type="submit" id="sync-push-btn" class="btn btn-primary btn-sm">Push to Hostinger</button>
+                <div id="sync-feedback" class="upload-result" role="status" aria-live="polite"></div>
+              </form>
             </div>
           </div>
 

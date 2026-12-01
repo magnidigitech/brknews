@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchMentions, matchRegions, normalizeText } from '../src/matcher.js';
+import { matchMentions, matchRegions, matchExclusiveKeywords, normalizeText } from '../src/matcher.js';
 import { groupMentionsByStory } from '../src/grouping.js';
 
 test('normalizes Unicode, zero-width chars, and line breaks', () => {
@@ -168,4 +168,14 @@ test('routes MP Ramakrishna and MP Bhashyam to Needs Review', () => {
   const r2 = matchMentions('Delegation led by MP   Bhashyam visited Guntur.');
   assert.equal(r2.matched, true);
   assert.equal(r2.matchType, 'review');
+});
+
+test('matchExclusiveKeywords searches only comma-separated terms irrespective of defaults', () => {
+  const m1 = matchExclusiveKeywords('Guntur chilli farmers met at Amaravati market.', 'Polavaram, amaravati');
+  assert.equal(m1.matched, true);
+  assert.equal(m1.matchedKeyword, 'amaravati');
+
+  // Does not match default Bhashyam Ramakrishna when not in exclusive list
+  const m2 = matchExclusiveKeywords('MP Bhashyam Ramakrishna spoke in Guntur.', 'Polavaram, Vijayawada');
+  assert.equal(m2.matched, false);
 });

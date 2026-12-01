@@ -1327,3 +1327,74 @@ dialog::backdrop {
     grid-template-columns: 1fr;
   }
 }
+
+/* Keywords & Exclusive Search + Sync */
+.keywords-layout {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.exclusive-box,
+.keywords-defaults-card {
+  padding: 18px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.exclusive-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.kw-group {
+  margin-bottom: 14px;
+}
+
+.kw-group strong {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--muted, #52606d);
+  margin-bottom: 6px;
+}
+
+.keyword-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.keyword-chip {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  background: #f1efe9;
+  color: var(--text, #1f2933);
+}
+
+.keyword-chip.kw-ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.keyword-chip.kw-warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.sync-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .keywords-layout {
+    grid-template-columns: 1fr;
+  }
+}

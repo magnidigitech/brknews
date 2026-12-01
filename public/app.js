@@ -445,6 +445,10 @@ async function loadDashboard(date) {
   currentDate = data.selectedDate;
   if (!dateInput.value) dateInput.value = data.selectedDate;
   if (!uploadDateInput.value) uploadDateInput.value = data.selectedDate;
+  const exDateEl = document.getElementById('exclusive-date-input');
+  if (exDateEl && !exDateEl.value) exDateEl.value = data.selectedDate;
+  const syncDateEl = document.getElementById('sync-date-input');
+  if (syncDateEl && !syncDateEl.value) syncDateEl.value = data.selectedDate;
 
   const dateLabelEl = document.getElementById('coverage-date-label');
   if (dateLabelEl) dateLabelEl.textContent = formatReadableDate(data.selectedDate);
@@ -1058,3 +1062,174 @@ document.getElementById('history-filter-clear')?.addEventListener('click', () =>
 
 // Default to 2026-11-28 if no scan exists for today, or load today
 loadDashboard();
+
+// Keywords tab & Exclusive Search
+async function loadKeywordsDefaults() {
+  const box = document.getElementById('keywords-defaults-box');
+  if (!box) return;
+  try {
+    const data = await fetch('/api/keywords').then((r) => r.json());
+    const d = data.defaults || {};
+    const chips = (arr, cls = '') =>
+      (arr || []).map((k) => `<span class="keyword-chip ${cls}">${esc(k)}</span>`).join('');
+    box.innerHTML = `
+      <div class="kw-group">
+        <strong>Confirmed Exact (Telugu)</strong>
+        <div class="keyword-chips">${chips(d.exactTelugu, 'kw-ok')}</div>
+      </div>
+      <div class="kw-group">
+        <strong>Confirmed Exact (English)</strong>
+        <div class="keyword-chips">${chips(d.exactEnglish, 'kw-ok')}</div>
+      </div>
+      <div class="kw-group">
+        <strong>Needs Review (Partial Matches)</strong>
+        <div class="keyword-chips">${chips(d.needsReviewPartials, 'kw-warn')}</div>
+      </div>
+      <div class="kw-group">
+        <strong>Fuzzy OCR Variants (Needs Review)</strong>
+        <div class="keyword-chips">${chips([...(d.fuzzyTeluguVariants || []), ...(d.fuzzyEnglishVariants || [])])}</div>
+      </div>
+    `;
+  } catch {
+    box.textContent = 'Could not load keywords.';
+  }
+}
+
+function renderExclusiveResults(results, keywords) {
+  const container = document.getElementById('exclusive-search-results');
+  if (!container) return;
+  if (!results || results.length === 0) {
+    container.innerHTML = '<div class="empty-box"><p>No pages matched those exclusive keywords.</p></div>';
+    return;
+  }
+  const terms = String(keywords || '').split(',').map((t) => t.trim()).filter(Boolean);
+  const hl = (txt) => {
+    let out = esc(txt || '');
+    for (const term of terms) {
+      if (!term) continue;
+      const safeRe = new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+      out = out.replace(safeRe, '<mark class="name-highlight">$1</mark>');
+    }
+    return out;
+  };
+  container.innerHTML = results
+    .map((r) => `
+      <article class="mention-card">
+        <div class="mention-meta">
+          <span class="mention-publisher">${esc(r.publisher)}</span>
+          <span class="pill pill-ok">${esc(r.matched_keyword)}</span>
+        </div>
+        ${r.headline ? `<h3 class="mention-headline">${esc(r.headline)}</h3>` : ''}
+        <div class="excerpt-wrap">
+          <p class="mention-excerpt">${hl(r.excerpt)}</p>
+        </div>
+        <div class="source-links-list">
+          <div class="source-link-row">
+            <a class="source-link-primary" href="${esc(r.page_url)}" target="_blank" rel="noopener noreferrer">${esc(formatSourceLinkLabel(r))} · Open original page ${EXT_ICON}</a>
+          </div>
+        </div>
+      </article>
+    `)
+    .join('');
+}
+
+document.getElementById('exclusive-search-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const keywords = document.getElementById('exclusive-keywords-input')?.value?.trim() || '';
+  const date = document.getElementById('exclusive-date-input')?.value || currentDate;
+  const statusEl = document.getElementById('exclusive-search-status');
+  if (!keywords) return;
+  statusEl.textContent = 'Searching scanned pages…';
+  try {
+    const res = await fetch('/api/exclusive-search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date, keywords, liveScan: false }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      statusEl.textContent = `Error: ${data.error || 'Search failed'}`;
+      return;
+    }
+    statusEl.textContent = data.totalPagesSearched === 0
+      ? `No scanned pages stored for ${data.date} yet. Click "Live Scan Exclusive" to scan directly.`
+      : `Searched ${data.totalPagesSearched} scanned page(s) for ${data.date} — ${data.results.length} match(es).`;
+    renderExclusiveResults(data.results, keywords);
+  } catch (err) {
+    statusEl.textContent = `Error: ${err.message}`;
+  }
+});
+
+document.getElementById('exclusive-live-scan-btn')?.addEventListener('click', async () => {
+  const keywords = document.getElementById('exclusive-keywords-input')?.value?.trim() || '';
+  const date = document.getElementById('exclusive-date-input')?.value || currentDate;
+  const statusEl = document.getElementById('exclusive-search-status');
+  const btn = document.getElementById('exclusive-live-scan-btn');
+  if (!keywords) {
+    statusEl.textContent = 'Please enter comma-separated keywords first.';
+    return;
+  }
+  btn.disabled = true;
+  statusEl.textContent = `Starting live exclusive scan for "${keywords}" on ${date}…`;
+  try {
+    const res = await fetch('/api/exclusive-search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date, keywords, liveScan: true }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      statusEl.textContent = `Error: ${data.error || 'Could not start exclusive scan'}`;
+      btn.disabled = false;
+      return;
+    }
+    const poll = setInterval(async () => {
+      try {
+        const s = await fetch(`/api/scans/${encodeURIComponent(data.scanId)}`).then((r) => r.json());
+        statusEl.textContent = s.progress?.headlineMessage || 'Scanning…';
+        if (s.status !== 'running') {
+          clearInterval(poll);
+          btn.disabled = false;
+          const matches = s.summary?.exclusiveMatches || [];
+          statusEl.textContent = `Live exclusive scan finished (${s.summary?.totalScanned || 0} pages) — ${matches.length} match(es).`;
+          renderExclusiveResults(matches, keywords);
+        }
+      } catch {}
+    }, 2000);
+  } catch (err) {
+    statusEl.textContent = `Error: ${err.message}`;
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('sync-hostinger-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const feedback = document.getElementById('sync-feedback');
+  const btn = document.getElementById('sync-push-btn');
+  btn.disabled = true;
+  feedback.textContent = 'Pushing scan results & clippings to Hostinger…';
+  try {
+    const res = await fetch('/api/sync/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        remoteUrl: document.getElementById('sync-remote-url')?.value?.trim(),
+        username: document.getElementById('sync-username')?.value?.trim(),
+        password: document.getElementById('sync-password')?.value,
+        date: document.getElementById('sync-date-input')?.value || currentDate,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      feedback.textContent = `Error: ${data.error || 'Sync failed'}`;
+    } else {
+      feedback.textContent = `Synced ${data.issueDate}: ${data.scannedPagesImported} pages, ${data.mentionsImported} mentions, ${data.clippingsWritten} clippings.`;
+    }
+  } catch (err) {
+    feedback.textContent = `Error: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+loadKeywordsDefaults();

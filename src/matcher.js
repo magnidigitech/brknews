@@ -278,3 +278,50 @@ export function matchRegions(regions = []) {
   }
   return best || { matched: false, matchType: null, reason: null, confidence: 0, excerpt: '', headline: null, regionId: null };
 }
+
+export function getDefaultKeywordsSummary() {
+  return {
+    exactTelugu: [EXACT_TELUGU],
+    exactEnglish: ['Bhashyam Ramakrishna', 'Bhashyam Rama Krishna'],
+    needsReviewPartials: [
+      'ఎంపీ రామకృష్ణ',
+      'రాజ్యసభ సభ్యుడు రామకృష్ణ',
+      'MP Ramakrishna',
+      'MP Rama Krishna',
+      'MP Bhashyam',
+      'Rajya Sabha Bhashyam',
+    ],
+    fuzzyTeluguVariants: FUZZY_TELUGU_VARIANTS,
+    fuzzyEnglishVariants: FUZZY_ENGLISH_VARIANTS,
+  };
+}
+
+/**
+ * Exclusive search: search ONLY the given comma-separated words directly,
+ * irrespective of default Bhashyam Ramakrishna rules.
+ */
+export function matchExclusiveKeywords(rawText, keywordsInput, { explicitHeadline = null } = {}) {
+  const terms = (Array.isArray(keywordsInput) ? keywordsInput : String(keywordsInput || '').split(','))
+    .map((t) => normalizeText(t))
+    .filter(Boolean);
+  if (terms.length === 0 || !rawText) {
+    return { matched: false, matchedKeyword: null, excerpt: '', headline: null };
+  }
+
+  const norm = normalizeText(rawText);
+  const normLower = norm.toLowerCase();
+
+  for (const term of terms) {
+    const termLower = term.toLowerCase();
+    const idx = normLower.indexOf(termLower);
+    if (idx !== -1) {
+      return {
+        matched: true,
+        matchedKeyword: term,
+        excerpt: extractExcerpt(norm, idx, term.length),
+        headline: extractHeadline(rawText, term, explicitHeadline),
+      };
+    }
+  }
+  return { matched: false, matchedKeyword: null, excerpt: '', headline: null };
+}

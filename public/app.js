@@ -39,7 +39,7 @@ function setBanner(msg, show = true) {
 const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
 const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
 
-function activateTab(tab) {
+function activateTab(tab, { persist = true } = {}) {
   for (const t of tabs) {
     const selected = t === tab;
     t.setAttribute('aria-selected', String(selected));
@@ -50,6 +50,14 @@ function activateTab(tab) {
     p.hidden = !active;
     if (active) p.setAttribute('tabindex', '0');
     else p.removeAttribute('tabindex');
+  }
+  if (persist && tab?.id) {
+    try {
+      sessionStorage.setItem('epaper_active_tab', tab.id);
+    } catch {}
+    if (window.location.hash !== `#${tab.id}`) {
+      history.replaceState(null, '', `#${tab.id}`);
+    }
   }
 }
 
@@ -67,6 +75,20 @@ for (const tab of tabs) {
       activateTab(prev);
     }
   });
+}
+
+// Restore previously active tab across refreshes
+{
+  let savedId = window.location.hash ? window.location.hash.slice(1) : '';
+  if (!savedId) {
+    try {
+      savedId = sessionStorage.getItem('epaper_active_tab') || '';
+    } catch {}
+  }
+  const initialTab = tabs.find((t) => t.id === savedId);
+  if (initialTab) {
+    activateTab(initialTab, { persist: false });
+  }
 }
 
 function toTitleCase(str) {

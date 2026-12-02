@@ -63,13 +63,151 @@ const upload = multer({
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));
+app.use(express.urlencoded({ extended: false }));
 
-// Optional app-level Basic Auth protecting the entire dashboard and API
-if (process.env.APP_AUTH_USER && process.env.APP_AUTH_PASS) {
+const AUTH_ENABLED = Boolean(process.env.APP_AUTH_USER && process.env.APP_AUTH_PASS);
+const SESSION_COOKIE_NAME = 'epaper_session';
+
+function getSessionSecret() {
+  return crypto
+    .createHash('sha256')
+    .update(`session:${process.env.APP_AUTH_USER || ''}:${process.env.APP_AUTH_PASS || ''}`)
+    .digest();
+}
+
+function signSessionToken(user) {
+  const exp = String(Date.now() + 7 * 24 * 3600 * 1000);
+  const payload = `${user}|${exp}`;
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('hex');
+  return `${Buffer.from(payload, 'utf8').toString('base64url')}.${sig}`;
+}
+
+function verifySessionToken(token) {
+  if (!AUTH_ENABLED || !token || typeof token !== 'string') return false;
+  const dot = token.indexOf('.');
+  if (dot <= 0) return false;
+  const b64 = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  let payload;
+  try {
+    payload = Buffer.from(b64, 'base64url').toString('utf8');
+  } catch {
+    return false;
+  }
+  const parts = payload.split('|');
+  if (parts.length !== 2) return false;
+  const [user, exp] = parts;
+  if (user !== process.env.APP_AUTH_USER || !/^\d+$/.test(exp) || Number(exp) < Date.now()) {
+    return false;
+  }
+  const expected = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('hex');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function getCookie(req, name) {
+  const raw = req.headers.cookie || '';
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() === name) {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    }
+  }
+  return '';
+}
+
+function isAuthenticatedRequest(req) {
+  if (!AUTH_ENABLED) return true;
+  if (verifySessionToken(getCookie(req, SESSION_COOKIE_NAME))) return true;
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Basic ')) {
+    const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
+    const idx = decoded.indexOf(':');
+    if (idx !== -1) {
+      const expectedUser = Buffer.from(process.env.APP_AUTH_USER, 'utf8');
+      const expectedPass = Buffer.from(process.env.APP_AUTH_PASS, 'utf8');
+      const u = Buffer.from(decoded.slice(0, idx), 'utf8');
+      const p = Buffer.from(decoded.slice(idx + 1), 'utf8');
+      if (
+        u.length === expectedUser.length &&
+        p.length === expectedPass.length &&
+        crypto.timingSafeEqual(u, expectedUser) &&
+        crypto.timingSafeEqual(p, expectedPass)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+app.get('/login', (req, res) => {
+  if (!AUTH_ENABLED || isAuthenticatedRequest(req)) {
+    return res.redirect('/');
+  }
+  res.sendFile(path.resolve(process.cwd(), 'public', 'login.html'));
+});
+
+app.post('/login', (req, res) => {
+  if (!AUTH_ENABLED) {
+    return req.is('application/json') ? res.json({ ok: true }) : res.redirect('/');
+  }
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
   const expectedUser = Buffer.from(process.env.APP_AUTH_USER, 'utf8');
   const expectedPass = Buffer.from(process.env.APP_AUTH_PASS, 'utf8');
+  const u = Buffer.from(username, 'utf8');
+  const p = Buffer.from(password, 'utf8');
+  const valid =
+    u.length === expectedUser.length &&
+    p.length === expectedPass.length &&
+    crypto.timingSafeEqual(u, expectedUser) &&
+    crypto.timingSafeEqual(p, expectedPass);
+
+  if (!valid) {
+    if (req.is('application/json')) {
+      return res.status(401).json({ error: 'Invalid username or password.' });
+    }
+    return res.redirect('/login?error=1');
+  }
+
+  const token = signSessionToken(username);
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const cookieFlags = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${7 * 24 * 3600}`,
+    ...(isHttps ? ['Secure'] : []),
+  ];
+  res.setHeader('Set-Cookie', cookieFlags.join('; '));
+  if (req.is('application/json')) {
+    return res.json({ ok: true });
+  }
+  return res.redirect('/');
+});
+
+app.post('/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.redirect('/login');
+});
+
+app.get('/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.redirect('/login');
+});
+
+// App-level session & Basic Auth protecting dashboard and API routes
+if (AUTH_ENABLED) {
   app.use((req, res, next) => {
     if (
+      req.path === '/login' ||
+      req.path === '/logout' ||
+      req.path === '/styles.css' ||
+      req.path.startsWith('/logos/') ||
       req.path === '/api/whatsapp/webhook' ||
       (req.path === '/api/clipping' &&
         req.query?.token &&
@@ -77,25 +215,13 @@ if (process.env.APP_AUTH_USER && process.env.APP_AUTH_PASS) {
     ) {
       return next();
     }
-    const header = req.headers.authorization || '';
-    if (header.startsWith('Basic ')) {
-      const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
-      const idx = decoded.indexOf(':');
-      if (idx !== -1) {
-        const u = Buffer.from(decoded.slice(0, idx), 'utf8');
-        const p = Buffer.from(decoded.slice(idx + 1), 'utf8');
-        if (
-          u.length === expectedUser.length &&
-          p.length === expectedPass.length &&
-          crypto.timingSafeEqual(u, expectedUser) &&
-          crypto.timingSafeEqual(p, expectedPass)
-        ) {
-          return next();
-        }
-      }
+    if (isAuthenticatedRequest(req)) {
+      return next();
     }
-    res.set('WWW-Authenticate', 'Basic realm="Guntur E-Paper Monitor"');
-    return res.status(401).send('Authentication required');
+    if (req.path.startsWith('/api/')) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    return res.redirect('/login');
   });
 }
 
@@ -282,6 +408,7 @@ app.get('/api/dashboard', (req, res) => {
   });
 
   res.json({
+    authEnabled: AUTH_ENABLED,
     todayDate,
     selectedDate,
     isScanning: isScanRunning(),

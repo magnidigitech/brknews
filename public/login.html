@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign In — Guntur E-Paper Monitor</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="login-page">
+  <header class="masthead">
+    <div class="container masthead-inner">
+      <div class="masthead-brand">
+        <h1 class="site-title">Guntur E-Paper Monitor</h1>
+        <p class="site-subtitle">Rajya Sabha MP Sri Bhashyam Ramakrishna</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="container login-main">
+    <section class="login-card" aria-labelledby="login-heading">
+      <h2 id="login-heading" class="login-title">Sign In</h2>
+      <p class="login-sub">Enter your monitor credentials to view editions, clippings, and digests.</p>
+
+      <form id="login-form" method="POST" action="/login" class="login-form">
+        <div class="form-field">
+          <label for="username">Username</label>
+          <input
+            type="text"
+            id="username"
+            name="username"
+            autocomplete="username"
+            spellcheck="false"
+            autocapitalize="none"
+            autocorrect="off"
+            enterkeyhint="next"
+            required
+            autofocus
+          >
+        </div>
+
+        <div class="form-field">
+          <label for="password">Password</label>
+          <div class="password-field-wrap">
+            <input
+              type="password"
+              id="password"
+              name="password"
+              autocomplete="current-password"
+              enterkeyhint="done"
+              required
+            >
+            <button type="button" id="toggle-password-btn" class="btn btn-secondary btn-sm password-toggle-btn" aria-controls="password" aria-pressed="false">Show</button>
+          </div>
+        </div>
+
+        <div id="login-error" class="spotlight-lock-error" role="alert" hidden>Invalid username or password.</div>
+
+        <button type="submit" id="login-submit-btn" class="btn btn-primary login-submit-btn">Sign In</button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const errEl = document.getElementById('login-error');
+    if (params.get('error') === '1' && errEl) {
+      errEl.hidden = false;
+    }
+
+    const pwInput = document.getElementById('password');
+    const toggleBtn = document.getElementById('toggle-password-btn');
+    toggleBtn?.addEventListener('click', () => {
+      const showing = pwInput.type === 'text';
+      pwInput.type = showing ? 'password' : 'text';
+      toggleBtn.textContent = showing ? 'Show' : 'Hide';
+      toggleBtn.setAttribute('aria-pressed', String(!showing));
+    });
+
+    document.getElementById('login-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('login-submit-btn');
+      if (errEl) errEl.hidden = true;
+      btn.disabled = true;
+      btn.textContent = 'Signing in…';
+      try {
+        const res = await fetch('/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('username')?.value || '',
+            password: pwInput?.value || '',
+          }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (errEl) {
+            errEl.textContent = data.error || 'Invalid username or password.';
+            errEl.hidden = false;
+          }
+          pwInput?.focus();
+          return;
+        }
+        window.location.href = '/';
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message || 'Sign in failed.';
+          errEl.hidden = false;
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Sign In';
+      }
+    });
+  </script>
+</body>
+</html>

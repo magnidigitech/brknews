@@ -476,6 +476,8 @@ async function loadDashboard(date) {
   const data = await res.json();
 
   currentDate = data.selectedDate;
+  const logoutBtn = document.getElementById('logout-btn');
+  if (logoutBtn) logoutBtn.hidden = !data.authEnabled;
   if (!dateInput.value) dateInput.value = data.selectedDate;
   if (!uploadDateInput.value) uploadDateInput.value = data.selectedDate;
   const exDateEl = document.getElementById('exclusive-date-input');

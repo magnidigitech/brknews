@@ -1719,3 +1719,56 @@ dialog::backdrop {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+.login-main {
+  padding-block: 3rem 4rem;
+  display: flex;
+  justify-content: center;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 28px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+}
+
+.login-title {
+  margin: 0 0 6px;
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--ink-blue, #14365d);
+}
+
+.login-sub {
+  margin: 0 0 20px;
+  font-size: 0.9rem;
+  color: var(--muted, #52606d);
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.password-field-wrap {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.password-field-wrap input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.login-submit-btn {
+  width: 100%;
+  margin-top: 4px;
+  padding-block: 10px;
+  font-size: 1rem;
+}

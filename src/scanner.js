@@ -195,7 +195,7 @@ export function runExclusiveAutomation(auto, issueDate) {
         pageUrl: p.page_url,
         headline: em.headline || '',
         excerpt: em.excerpt || '',
-        matchedTerms: em.matchedTerms || [],
+        matchedTerms: em.matchedKeyword ? [em.matchedKeyword] : [],
       });
     }
   }

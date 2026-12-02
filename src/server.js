@@ -65,9 +65,10 @@ if (process.env.APP_AUTH_USER && process.env.APP_AUTH_PASS) {
   const expectedPass = Buffer.from(process.env.APP_AUTH_PASS, 'utf8');
   app.use((req, res, next) => {
     if (
-      req.path === '/api/clipping' &&
-      req.query?.token &&
-      verifyClippingToken(String(req.query.path || ''), String(req.query.token))
+      req.path === '/api/whatsapp/webhook' ||
+      (req.path === '/api/clipping' &&
+        req.query?.token &&
+        verifyClippingToken(String(req.query.path || ''), String(req.query.token)))
     ) {
       return next();
     }
@@ -624,6 +625,37 @@ app.post('/api/publications/:id/import-auth', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+app.get('/api/whatsapp/webhook', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  const expected = process.env.WHATSAPP_VERIFY_TOKEN || 'brknews_wa_verify';
+  if (mode === 'subscribe' && token === expected) {
+    return res.status(200).send(String(challenge || ''));
+  }
+  return res.status(403).send('Forbidden');
+});
+
+app.post('/api/whatsapp/webhook', (req, res) => {
+  const entries = req.body?.entry || [];
+  for (const entry of entries) {
+    for (const change of entry.changes || []) {
+      const val = change.value || {};
+      if (val.statuses?.length) {
+        for (const st of val.statuses) {
+          console.log(`[WhatsApp status] ${st.id}: ${st.status} (${st.recipient_id})`);
+        }
+      }
+      if (val.messages?.length) {
+        for (const msg of val.messages) {
+          console.log(`[WhatsApp message] from ${msg.from}: ${msg.text?.body || msg.type}`);
+        }
+      }
+    }
+  }
+  res.sendStatus(200);
 });
 
 app.post('/api/digest/test', async (req, res) => {

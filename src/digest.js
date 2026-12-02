@@ -268,6 +268,29 @@ export async function deliverTelegramDigest(issueDate, { test = false, force = f
   return { ...res, photosSent, text, digestHash };
 }
 
+export async function deliverExclusiveAutomationTelegram(auto, issueDate, matches = []) {
+  if (process.env.TELEGRAM_LIVE_DELIVERY !== 'true') {
+    return { sent: false, skipped: true, reason: 'TELEGRAM_LIVE_DELIVERY is not enabled' };
+  }
+  if (!matches.length) {
+    return { sent: false, skipped: true, reason: 'No matches' };
+  }
+
+  const lines = [
+    `[EXCLUSIVE SEARCH] — ${issueDate}`,
+    `Keywords: ${auto.keywords}`,
+    '',
+    `Matches (${matches.length}):`,
+  ];
+  for (const m of matches) {
+    lines.push(`\n• ${m.publisher} (${m.edition} · ${m.pageLabel})`);
+    if (m.headline) lines.push(`  ${m.headline}`);
+    if (m.pageUrl) lines.push(`  ${m.pageUrl}`);
+  }
+  const text = lines.join('\n').slice(0, 4000);
+  return postTelegramMessage(text);
+}
+
 export function formatWhatsappDigest(issueDate, { test = false } = {}) {
   const confirmed = groupMentionsByStory(getMentions({ issueDate, reviewStatus: 'confirmed' }));
   const scan = getLatestScanForDate(issueDate);

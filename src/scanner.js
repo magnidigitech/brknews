@@ -29,7 +29,7 @@ import { scanGreatAndhra } from './adapters/greatandhra.js';
 import { scanTheHansIndia } from './adapters/thehansindia.js';
 import { scanAndhraPatrika } from './adapters/andhrapatrika.js';
 import { scanCapitalVoice } from './adapters/capitalvoice.js';
-import { generateAndDeliverDigest } from './digest.js';
+import { generateAndDeliverDigest, deliverExclusiveAutomationTelegram } from './digest.js';
 
 let activeScan = null;
 
@@ -208,7 +208,7 @@ export function runExclusiveAutomation(auto, issueDate) {
   return { automation: updated, scannedPagesCount: pages.length, matches };
 }
 
-function runDueExclusiveAutomations(issueDate) {
+async function runDueExclusiveAutomations(issueDate) {
   const due = listExclusiveAutomations().filter(
     (a) => a.enabled && (a.schedule_mode === 'daily' || a.target_date === issueDate)
   );
@@ -216,6 +216,11 @@ function runDueExclusiveAutomations(issueDate) {
     try {
       const { matches } = runExclusiveAutomation(auto, issueDate);
       console.log(`[Exclusive automation #${auto.id} "${auto.keywords}" ${issueDate}] ${matches.length} match(es)`);
+      if (matches.length > 0) {
+        await deliverExclusiveAutomationTelegram(auto, issueDate, matches).catch((err) => {
+          console.error(`[Exclusive automation Telegram #${auto.id}] failed:`, err.message);
+        });
+      }
     } catch (err) {
       console.error(`[Exclusive automation #${auto.id}] failed:`, err.message);
     }
@@ -461,7 +466,7 @@ export async function runScan(
 
     finishScan({ id: scanId, status: finalStatus, summary, progress });
     if (!exclusiveKeywords && !wasAborted) {
-      runDueExclusiveAutomations(issueDate);
+      await runDueExclusiveAutomations(issueDate);
       await generateAndDeliverDigest(issueDate);
       if (process.env.AUTO_SYNC_REMOTE === 'true' && process.env.REMOTE_SYNC_URL) {
         pushScanToRemote(issueDate).catch((err) => {

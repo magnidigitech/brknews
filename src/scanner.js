@@ -12,6 +12,7 @@ import {
   updatePublicationStatus,
   getScannedPagesForDate,
   listExclusiveAutomations,
+  setExclusiveAutomationEnabled,
   recordExclusiveAutomationRun,
 } from './db.js';
 import { matchMentions, matchRegions, matchExclusiveKeywords, normalizeText } from './matcher.js';
@@ -199,25 +200,36 @@ export function runExclusiveAutomation(auto, issueDate) {
       });
     }
   }
+  const prevKeys = new Set(
+    (auto.last_run_date === issueDate ? auto.last_results || [] : []).map(
+      (r) => `${r.publisher}|${r.edition}|${r.pageLabel}`
+    )
+  );
+  const newMatches = matches.filter((m) => !prevKeys.has(`${m.publisher}|${m.edition}|${m.pageLabel}`));
+
   const updated = recordExclusiveAutomationRun(auto.id, {
     runDate: issueDate,
     matchCount: matches.length,
     results: matches,
-    disableAfterRun: auto.schedule_mode === 'once',
+    disableAfterRun: false,
   });
-  return { automation: updated, scannedPagesCount: pages.length, matches };
+  return { automation: updated, scannedPagesCount: pages.length, matches, newMatches };
 }
 
 async function runDueExclusiveAutomations(issueDate) {
-  const due = listExclusiveAutomations().filter(
-    (a) => a.enabled && (a.schedule_mode === 'daily' || a.target_date === issueDate)
-  );
-  for (const auto of due) {
+  const allAutos = listExclusiveAutomations();
+  for (const auto of allAutos) {
+    if (!auto.enabled) continue;
+    if (auto.schedule_mode === 'once' && auto.target_date && auto.target_date < issueDate) {
+      setExclusiveAutomationEnabled(auto.id, false);
+      continue;
+    }
+    if (auto.schedule_mode !== 'daily' && auto.target_date !== issueDate) continue;
     try {
-      const { matches } = runExclusiveAutomation(auto, issueDate);
-      console.log(`[Exclusive automation #${auto.id} "${auto.keywords}" ${issueDate}] ${matches.length} match(es)`);
-      if (matches.length > 0) {
-        await deliverExclusiveAutomationTelegram(auto, issueDate, matches).catch((err) => {
+      const { matches, newMatches } = runExclusiveAutomation(auto, issueDate);
+      console.log(`[Exclusive automation #${auto.id} "${auto.keywords}" ${issueDate}] ${matches.length} total, ${newMatches.length} new`);
+      if (newMatches.length > 0) {
+        await deliverExclusiveAutomationTelegram(auto, issueDate, newMatches).catch((err) => {
           console.error(`[Exclusive automation Telegram #${auto.id}] failed:`, err.message);
         });
       }

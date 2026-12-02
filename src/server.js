@@ -24,7 +24,7 @@ import { matchExclusiveKeywords, getDefaultKeywordsSummary } from './matcher.js'
 import { importScanBundle, pushScanToRemote } from './sync.js';
 import { discoverCapitalVoiceIssue } from './adapters/capitalvoice.js';
 import { todayKolkataIso } from './adapters/utils.js';
-import { buildDigestData, deliverTelegramDigest } from './digest.js';
+import { buildDigestData, deliverTelegramDigest, deliverWebhookDigest, verifyClippingToken } from './digest.js';
 import { groupMentionsByStory } from './grouping.js';
 import { SUPPORTED_CATALOG, validatePastedEdition } from './publications.js';
 import {
@@ -64,6 +64,13 @@ if (process.env.APP_AUTH_USER && process.env.APP_AUTH_PASS) {
   const expectedUser = Buffer.from(process.env.APP_AUTH_USER, 'utf8');
   const expectedPass = Buffer.from(process.env.APP_AUTH_PASS, 'utf8');
   app.use((req, res, next) => {
+    if (
+      req.path === '/api/clipping' &&
+      req.query?.token &&
+      verifyClippingToken(String(req.query.path || ''), String(req.query.token))
+    ) {
+      return next();
+    }
     const header = req.headers.authorization || '';
     if (header.startsWith('Basic ')) {
       const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
@@ -623,7 +630,15 @@ app.post('/api/digest/test', async (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date) ? req.body.date : todayKolkataIso();
   try {
     const result = await deliverTelegramDigest(date, { test: true });
-    res.json({ ok: true, issueDate: date, ...result });
+    let webhook = { sent: false, skipped: true };
+    if (process.env.DIGEST_WEBHOOK_URL) {
+      try {
+        webhook = await deliverWebhookDigest(date, { test: true });
+      } catch (wErr) {
+        webhook = { sent: false, error: wErr.message };
+      }
+    }
+    res.json({ ok: true, issueDate: date, ...result, webhook });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

@@ -7,6 +7,30 @@ import { groupMentionsByStory } from './grouping.js';
 const DIGEST_DIR = path.resolve(process.cwd(), 'data', 'digests');
 const CLIPPINGS_ROOT = path.resolve(process.cwd(), 'data', 'clippings');
 
+function getClippingSecret() {
+  const seed = process.env.APP_AUTH_PASS || process.env.EXCLUSIVE_SEARCH_PASSWORD || 'local-clipping-secret';
+  return crypto.createHash('sha256').update(`clipping:${seed}`).digest();
+}
+
+export function signClippingToken(relPath, ttlMs = 72 * 3600 * 1000) {
+  const exp = String(Date.now() + ttlMs);
+  const sig = crypto.createHmac('sha256', getClippingSecret()).update(`${relPath}|${exp}`).digest('hex');
+  return `${exp}.${sig}`;
+}
+
+export function verifyClippingToken(relPath, token) {
+  if (!relPath || !token || typeof token !== 'string') return false;
+  const dot = token.indexOf('.');
+  if (dot <= 0) return false;
+  const exp = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!/^\d+$/.test(exp) || Number(exp) < Date.now()) return false;
+  const expected = crypto.createHmac('sha256', getClippingSecret()).update(`${relPath}|${exp}`).digest('hex');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function buildDigestData(issueDate) {
   const confirmed = groupMentionsByStory(getMentions({ issueDate, reviewStatus: 'confirmed' }));
   const review = groupMentionsByStory(getMentions({ issueDate, reviewStatus: 'needs_review' }));
@@ -196,6 +220,10 @@ async function collectConfirmedClippings(issueDate) {
     items.push({
       relPath: m.clipping_path,
       filePath: resolved,
+      publisher: m.publisher,
+      edition: srcSummary,
+      headline: m.headline || '',
+      pageUrl: primaryUrl,
       caption: captionLines.join('\n').slice(0, 1024),
     });
   }
@@ -240,6 +268,82 @@ export async function deliverTelegramDigest(issueDate, { test = false, force = f
   return { ...res, photosSent, text, digestHash };
 }
 
+export function formatWhatsappDigest(issueDate, { test = false } = {}) {
+  const confirmed = groupMentionsByStory(getMentions({ issueDate, reviewStatus: 'confirmed' }));
+  const scan = getLatestScanForDate(issueDate);
+  const lines = [];
+  if (test) lines.push('*[TEST DIGEST]*');
+  lines.push(`*Guntur E-Paper Digest — ${issueDate}*`);
+  lines.push('Subject: Rajya Sabha MP Sri Bhashyam Ramakrishna');
+  lines.push('');
+
+  if (confirmed.length > 0) {
+    lines.push(`*Confirmed Mentions (${confirmed.length}):*`);
+    for (const m of confirmed) {
+      const srcSummary = (m.sources || []).map((s) => s.label).join(' | ');
+      lines.push(`\n• *${m.publisher}* (${srcSummary || m.edition})`);
+      if (m.headline) lines.push(`  ${m.headline}`);
+      for (const s of m.sources || [{ label: m.page_label || m.page_id, page_url: m.page_url }]) {
+        lines.push(`  - ${s.label}: ${s.page_url}`);
+      }
+    }
+  } else {
+    lines.push('*Confirmed Mentions:* 0');
+  }
+
+  if (scan?.summary) {
+    lines.push('');
+    lines.push(`Coverage: ${scan.summary.totalScanned}/${scan.summary.totalDiscovered} pages scanned (${scan.summary.totalFailed} failed)`);
+  }
+  return lines.join('\n').slice(0, 4000);
+}
+
+export async function deliverWebhookDigest(issueDate, { test = false } = {}) {
+  const webhookUrl = process.env.DIGEST_WEBHOOK_URL;
+  if (!webhookUrl) {
+    return { sent: false, skipped: true, reason: 'DIGEST_WEBHOOK_URL not configured' };
+  }
+  const digest = buildDigestData(issueDate);
+  const whatsappText = formatWhatsappDigest(issueDate, { test });
+  const rawClippings = await collectConfirmedClippings(issueDate);
+  const publicBase = (process.env.PUBLIC_BASE_URL || process.env.REMOTE_SYNC_URL || '').replace(/\/+$/, '');
+
+  const clippings = rawClippings.map((c) => {
+    const token = signClippingToken(c.relPath);
+    const imageUrl = publicBase
+      ? `${publicBase}/api/clipping?path=${encodeURIComponent(c.relPath)}&token=${encodeURIComponent(token)}`
+      : null;
+    return {
+      publisher: c.publisher,
+      edition: c.edition,
+      headline: c.headline,
+      pageUrl: c.pageUrl,
+      caption: c.caption,
+      imageUrl,
+    };
+  });
+
+  const res = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      issueDate,
+      test,
+      whatsappText,
+      text: digest.markdown,
+      confirmedCount: digest.confirmedCount,
+      reviewCount: digest.reviewCount,
+      clippings,
+      digest,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    throw new Error(`Webhook HTTP ${res.status}`);
+  }
+  return { sent: true, clippingsCount: clippings.length };
+}
+
 export async function generateAndDeliverDigest(issueDate) {
   const digest = buildDigestData(issueDate);
   await fs.mkdir(DIGEST_DIR, { recursive: true });
@@ -254,18 +358,15 @@ export async function generateAndDeliverDigest(issueDate) {
     telegram = { sent: false, error: err.message };
   }
 
+  let webhook = { sent: false, skipped: true };
   if (process.env.DIGEST_WEBHOOK_URL) {
     try {
-      await fetch(process.env.DIGEST_WEBHOOK_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: digest.markdown, digest }),
-        signal: AbortSignal.timeout(10000),
-      });
+      webhook = await deliverWebhookDigest(issueDate, { test: false });
     } catch (err) {
       console.error(`[Digest webhook ${issueDate}] failed:`, err.message);
+      webhook = { sent: false, error: err.message };
     }
   }
 
-  return { ...digest, filePath, telegram };
+  return { ...digest, filePath, telegram, webhook };
 }

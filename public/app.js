@@ -767,6 +767,14 @@ document.addEventListener('click', async (e) => {
   try {
     if (action === 'toggle') {
       const enabled = btn.dataset.enabled !== 'true';
+      if (!enabled) {
+        const ok = await confirmAction({
+          title: 'Disable publication?',
+          message: 'This edition will be skipped during automatic and manual scans until you re-enable it.',
+          confirmLabel: 'Disable',
+        });
+        if (!ok) return;
+      }
       await fetch(`/api/publications/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -803,6 +811,12 @@ document.addEventListener('click', async (e) => {
       setPubStatusMsg(data.message || data.error || 'Checked connection.');
       await loadDashboard(currentDate);
     } else if (action === 'disconnect') {
+      const ok = await confirmAction({
+        title: 'Disconnect saved session?',
+        message: 'You will need to sign in again before this publication can be scanned automatically.',
+        confirmLabel: 'Disconnect',
+      });
+      if (!ok) return;
       await fetch(`/api/publications/${id}/auth/disconnect`, { method: 'POST' });
       setPubStatusMsg('Disconnected publisher session.');
       await loadDashboard(currentDate);
@@ -964,6 +978,14 @@ document.addEventListener('click', async (e) => {
   if (!btn) return;
   const id = btn.dataset.reviewId;
   const action = btn.dataset.action;
+  if (action === 'dismiss') {
+    const ok = await confirmAction({
+      title: 'Dismiss this mention?',
+      message: 'This item will be removed from Needs Review and excluded from digests.',
+      confirmLabel: 'Dismiss',
+    });
+    if (!ok) return;
+  }
   btn.disabled = true;
   await fetch(`/api/mentions/${id}/review`, {
     method: 'POST',
@@ -979,6 +1001,27 @@ document.getElementById('close-clipping-modal-btn')?.addEventListener('click', (
 document.getElementById('clipping-modal')?.addEventListener('click', (e) => {
   if (e.target === e.currentTarget) e.currentTarget.close();
 });
+
+const confirmActionDialog = document.getElementById('confirm-action-dialog');
+function confirmAction({ title, message, confirmLabel = 'Confirm' }) {
+  if (!confirmActionDialog) return Promise.resolve(true);
+  const titleEl = document.getElementById('confirm-action-title');
+  const copyEl = document.getElementById('confirm-action-copy');
+  const okBtn = document.getElementById('confirm-action-ok-btn');
+  if (titleEl) titleEl.textContent = title || 'Confirm action?';
+  if (copyEl) copyEl.textContent = message || '';
+  if (okBtn) okBtn.textContent = confirmLabel;
+  confirmActionDialog.returnValue = '';
+  return new Promise((resolve) => {
+    const onClose = () => {
+      const choice = confirmActionDialog.returnValue;
+      confirmActionDialog.returnValue = '';
+      resolve(choice === 'confirm');
+    };
+    confirmActionDialog.addEventListener('close', onClose, { once: true });
+    confirmActionDialog.showModal();
+  });
+}
 
 const stopScanDialog = document.getElementById('stop-scan-dialog');
 function openStopScanDialog() {
@@ -1425,6 +1468,26 @@ document.getElementById('exclusive-automations-list')?.addEventListener('click',
     renderExclusiveResults(mapped, auto.keywords);
     document.getElementById('exclusive-search-results')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     return;
+  }
+
+  if (action === 'delete') {
+    const auto = cachedAutomations.find((a) => a.id === id);
+    const ok = await confirmAction({
+      title: 'Delete scheduled automation?',
+      message: `Remove "${auto?.keywords || 'this automation'}" and its saved match history?`,
+      confirmLabel: 'Delete',
+    });
+    if (!ok) return;
+  } else if (action === 'toggle') {
+    const auto = cachedAutomations.find((a) => a.id === id);
+    if (auto?.enabled) {
+      const ok = await confirmAction({
+        title: 'Pause scheduled automation?',
+        message: `"${auto.keywords}" will not run on future scans until you re-enable it.`,
+        confirmLabel: 'Pause',
+      });
+      if (!ok) return;
+    }
   }
 
   btn.disabled = true;

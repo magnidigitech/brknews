@@ -416,6 +416,15 @@
     </form>
   </dialog>
 
+  <dialog id="confirm-action-dialog" class="dialog-card stop-scan-dialog" aria-labelledby="confirm-action-title">
+    <h1 id="confirm-action-title" class="dialog-title">Confirm action?</h1>
+    <p id="confirm-action-copy" class="dialog-copy"></p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+      <button id="confirm-action-ok-btn" value="confirm" class="btn btn-danger">Confirm</button>
+    </form>
+  </dialog>
+
   <script type="module" src="/app.js"></script>
 </body>
 </html>

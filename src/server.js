@@ -121,6 +121,7 @@ function getCookie(req, name) {
 function isAuthenticatedRequest(req) {
   if (!AUTH_ENABLED) return true;
   if (verifySessionToken(getCookie(req, SESSION_COOKIE_NAME))) return true;
+  if (getCookie(req, 'epaper_logged_out') === '1') return false;
   const header = req.headers.authorization || '';
   if (header.startsWith('Basic ')) {
     const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8');
@@ -144,7 +145,7 @@ function isAuthenticatedRequest(req) {
 }
 
 app.get('/login', (req, res) => {
-  if (!AUTH_ENABLED || isAuthenticatedRequest(req)) {
+  if (!AUTH_ENABLED || verifySessionToken(getCookie(req, SESSION_COOKIE_NAME))) {
     return res.redirect('/');
   }
   res.sendFile(path.resolve(process.cwd(), 'public', 'login.html'));
@@ -175,30 +176,29 @@ app.post('/login', (req, res) => {
 
   const token = signSessionToken(username);
   const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
-  const cookieFlags = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    `Max-Age=${7 * 24 * 3600}`,
-    ...(isHttps ? ['Secure'] : []),
-  ];
-  res.setHeader('Set-Cookie', cookieFlags.join('; '));
+  const secureAttr = isHttps ? '; Secure' : '';
+  res.setHeader('Set-Cookie', [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 3600}${secureAttr}`,
+    `epaper_logged_out=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureAttr}`,
+  ]);
   if (req.is('application/json')) {
     return res.json({ ok: true });
   }
   return res.redirect('/');
 });
 
-app.post('/logout', (_req, res) => {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+function handleLogout(req, res) {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const secureAttr = isHttps ? '; Secure' : '';
+  res.setHeader('Set-Cookie', [
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT${secureAttr}`,
+    `epaper_logged_out=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${secureAttr}`,
+  ]);
   res.redirect('/login');
-});
+}
 
-app.get('/logout', (_req, res) => {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
-  res.redirect('/login');
-});
+app.post('/logout', handleLogout);
+app.get('/logout', handleLogout);
 
 // App-level session & Basic Auth protecting dashboard and API routes
 if (AUTH_ENABLED) {

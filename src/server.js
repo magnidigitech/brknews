@@ -382,16 +382,29 @@ app.get('/api/dashboard', (req, res) => {
         detail: `All ${scanStatus.summary.totalScanned} discovered pages across every configured publisher were scanned successfully.`,
       };
     } else {
-      const blockedOrFailed = (scanStatus.sources || [])
-        .filter((s) => s.status !== 'ok' || s.pages_failed > 0)
-        .map((s) => `${s.publisher}: ${s.message || s.status}`);
-      emptyState = {
-        kind: 'partial',
-        title: 'Partial coverage',
-        detail: blockedOrFailed.length
-          ? blockedOrFailed.join(' | ')
-          : `Scanned ${scanStatus.summary?.totalScanned || 0} of ${scanStatus.summary?.totalDiscovered || 0} expected pages.`,
-      };
+      const anyPublished = (scanStatus.sources || []).some((s) => s.status === 'ok' && s.pages_scanned > 0);
+      if (!anyPublished) {
+        emptyState = {
+          kind: 'clean_empty',
+          title: 'Currently no papers are published',
+          detail: 'Currently no papers are published for this date. Please do a rescan at 5:00 AM.',
+        };
+      } else {
+        const unavailableNames = [
+          ...new Set(
+            (scanStatus.sources || [])
+              .filter((s) => s.status !== 'ok' || s.pages_failed > 0)
+              .map((s) => s.publisher)
+          ),
+        ];
+        emptyState = {
+          kind: 'partial',
+          title: 'Partial coverage',
+          detail: unavailableNames.length
+            ? `Scanned ${scanStatus.summary?.totalScanned || 0} pages. Not available yet: ${unavailableNames.join(', ')}.`
+            : `Scanned ${scanStatus.summary?.totalScanned || 0} of ${scanStatus.summary?.totalDiscovered || 0} expected pages.`,
+        };
+      }
     }
   }
 

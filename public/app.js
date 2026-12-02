@@ -380,12 +380,21 @@ function renderProgressPanel(scanInfo) {
     const failed = p.failedPages ?? scanInfo.summary?.totalFailed ?? 0;
     const dur = formatDurationCompact(startedAt, finishedAt);
 
-    const parts = [`${scanned} of ${total} pages scanned`];
-    if (scanInfo.status === 'stopped' || p.phase === 'stopped') parts.unshift('Stopped');
-    if (failed > 0) parts.push(`${failed} failed`);
-    for (const [name, info] of entries) {
-      if (info.status === 'access_required') parts.push(`${name}: sign-in required`);
-      else if (info.status === 'unavailable') parts.push(`${name}: unavailable`);
+    const parts = [];
+    if (scanInfo.status === 'stopped' || p.phase === 'stopped') parts.push('Stopped');
+    let unavailableCount = 0;
+    let signInCount = 0;
+    for (const [, info] of entries) {
+      if (info.status === 'access_required') signInCount++;
+      else if (info.status === 'unavailable') unavailableCount++;
+    }
+    if (scanned === 0 && unavailableCount > 0 && scanInfo.status !== 'stopped') {
+      parts.push('Currently no papers are published · Please do a rescan at 5:00 AM');
+    } else {
+      parts.push(`${scanned} of ${total} pages scanned`);
+      if (failed > 0) parts.push(`${failed} failed`);
+      if (unavailableCount > 0) parts.push(`${unavailableCount} unavailable`);
+      if (signInCount > 0) parts.push(`${signInCount} sign-in required`);
     }
     if (dur) parts.push(dur);
 

@@ -10,6 +10,9 @@ import {
   listPublications,
   getPublicationById,
   updatePublicationStatus,
+  getScannedPagesForDate,
+  listExclusiveAutomations,
+  recordExclusiveAutomationRun,
 } from './db.js';
 import { matchMentions, matchRegions, matchExclusiveKeywords, normalizeText } from './matcher.js';
 import { runLayeredOcrOnImage, runWithOcrOptions, pdfToImages } from './ocr.js';
@@ -178,9 +181,46 @@ export function startScan(issueDate, { triggerType = 'manual', bypassCache = fal
   return { scanId, issueDate };
 }
 
-/**
- * Run a full daily/manual scan (or single-publication test scan) for a given ISO date (YYYY-MM-DD).
- */
+export function runExclusiveAutomation(auto, issueDate) {
+  const pages = getScannedPagesForDate(issueDate);
+  const matches = [];
+  for (const p of pages) {
+    if (!p.full_text) continue;
+    const em = matchExclusiveKeywords(p.full_text, auto.keywords);
+    if (em.matched) {
+      matches.push({
+        publisher: p.publisher,
+        edition: p.edition,
+        pageLabel: p.page_label || p.page_id,
+        pageUrl: p.page_url,
+        headline: em.headline || '',
+        excerpt: em.excerpt || '',
+        matchedTerms: em.matchedTerms || [],
+      });
+    }
+  }
+  const updated = recordExclusiveAutomationRun(auto.id, {
+    runDate: issueDate,
+    matchCount: matches.length,
+    results: matches,
+    disableAfterRun: auto.schedule_mode === 'once',
+  });
+  return { automation: updated, scannedPagesCount: pages.length, matches };
+}
+
+function runDueExclusiveAutomations(issueDate) {
+  const due = listExclusiveAutomations().filter(
+    (a) => a.enabled && (a.schedule_mode === 'daily' || a.target_date === issueDate)
+  );
+  for (const auto of due) {
+    try {
+      const { matches } = runExclusiveAutomation(auto, issueDate);
+      console.log(`[Exclusive automation #${auto.id} "${auto.keywords}" ${issueDate}] ${matches.length} match(es)`);
+    } catch (err) {
+      console.error(`[Exclusive automation #${auto.id}] failed:`, err.message);
+    }
+  }
+}
 export async function runScan(
   issueDate,
   { scanId: providedScanId, triggerType = 'manual', bypassCache = false, publicationId = null, exclusiveKeywords = null, onProgress } = {}
@@ -421,6 +461,7 @@ export async function runScan(
 
     finishScan({ id: scanId, status: finalStatus, summary, progress });
     if (!exclusiveKeywords && !wasAborted) {
+      runDueExclusiveAutomations(issueDate);
       await generateAndDeliverDigest(issueDate);
       if (process.env.AUTO_SYNC_REMOTE === 'true' && process.env.REMOTE_SYNC_URL) {
         pushScanToRemote(issueDate).catch((err) => {

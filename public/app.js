@@ -1239,6 +1239,10 @@ function syncExclusiveLockUI() {
   const unlockedEl = document.getElementById('exclusive-unlocked-view');
   if (lockEl) lockEl.hidden = Boolean(token);
   if (unlockedEl) unlockedEl.hidden = !token;
+  if (token) {
+    initAutomationDefaults();
+    loadExclusiveAutomations();
+  }
 }
 
 document.getElementById('tab-keywords')?.addEventListener('click', () => {
@@ -1278,6 +1282,190 @@ document.getElementById('exclusive-unlock-form')?.addEventListener('submit', asy
 });
 
 syncExclusiveLockUI();
+
+function getTomorrowIso() {
+  const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+}
+
+function initAutomationDefaults() {
+  const dateEl = document.getElementById('auto-date-input');
+  if (dateEl && !dateEl.value) dateEl.value = getTomorrowIso();
+  const kwEl = document.getElementById('auto-keywords-input');
+  const searchKw = document.getElementById('exclusive-keywords-input')?.value?.trim();
+  if (kwEl && !kwEl.value && searchKw) kwEl.value = searchKw;
+}
+
+let cachedAutomations = [];
+
+function renderExclusiveAutomations(list) {
+  cachedAutomations = list || [];
+  const box = document.getElementById('exclusive-automations-list');
+  if (!box) return;
+  if (!cachedAutomations.length) {
+    box.innerHTML = '<p class="automation-empty">No scheduled exclusive searches yet. Add one above for tomorrow or daily.</p>';
+    return;
+  }
+  box.innerHTML = cachedAutomations
+    .map((a) => {
+      const schedLabel = a.schedule_mode === 'daily'
+        ? 'Every day (Daily)'
+        : `Once on ${a.target_date || '—'}`;
+      const statusPill = a.enabled
+        ? '<span class="pill pill-ok">Active</span>'
+        : `<span class="pill">${a.last_run_date ? 'Completed' : 'Paused'}</span>`;
+      const runInfo = a.last_run_date
+        ? `Last run: ${a.last_run_date} · ${a.last_match_count} match${a.last_match_count === 1 ? '' : 'es'}`
+        : 'Waiting for scheduled scan';
+      return `
+        <article class="automation-row">
+          <div class="automation-row-main">
+            <div class="automation-row-title">
+              <strong>${esc(a.keywords)}</strong>
+              <span class="pill">${esc(schedLabel)}</span>
+              ${statusPill}
+            </div>
+            <div class="automation-row-meta">${esc(runInfo)}</div>
+          </div>
+          <div class="automation-row-actions">
+            ${a.last_results?.length ? `<button type="button" class="btn btn-secondary btn-sm" data-auto-action="view" data-auto-id="${a.id}">View (${a.last_results.length})</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-auto-action="run" data-auto-id="${a.id}">Run now</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-auto-action="toggle" data-auto-id="${a.id}">${a.enabled ? 'Pause' : 'Enable'}</button>
+            <button type="button" class="btn btn-danger btn-sm" data-auto-action="delete" data-auto-id="${a.id}">Delete</button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+async function loadExclusiveAutomations() {
+  const token = sessionStorage.getItem('exclusive_search_token') || '';
+  if (!token) return;
+  try {
+    const res = await fetch('/api/exclusive-automations', {
+      headers: { 'x-exclusive-token': token },
+    });
+    if (res.status === 401) {
+      sessionStorage.removeItem('exclusive_search_token');
+      syncExclusiveLockUI();
+      return;
+    }
+    const data = await res.json();
+    if (res.ok) renderExclusiveAutomations(data.automations || []);
+  } catch {
+    // Ignore transient errors
+  }
+}
+
+document.getElementById('auto-mode-select')?.addEventListener('change', (e) => {
+  const dateEl = document.getElementById('auto-date-input');
+  if (dateEl) dateEl.hidden = e.target.value === 'daily';
+});
+
+document.getElementById('exclusive-automation-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const kwEl = document.getElementById('auto-keywords-input');
+  const modeEl = document.getElementById('auto-mode-select');
+  const dateEl = document.getElementById('auto-date-input');
+  const statusEl = document.getElementById('exclusive-automation-status');
+  const keywords = kwEl?.value?.trim() || '';
+  const scheduleMode = modeEl?.value || 'once';
+  const targetDate = dateEl?.value || getTomorrowIso();
+  if (!keywords) return;
+  if (statusEl) statusEl.textContent = 'Saving automation…';
+  try {
+    const res = await fetch('/api/exclusive-automations', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-exclusive-token': sessionStorage.getItem('exclusive_search_token') || '',
+      },
+      body: JSON.stringify({ keywords, scheduleMode, targetDate }),
+    });
+    if (res.status === 401) {
+      sessionStorage.removeItem('exclusive_search_token');
+      syncExclusiveLockUI();
+      return;
+    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (kwEl) kwEl.value = '';
+    if (statusEl) {
+      statusEl.textContent = scheduleMode === 'daily'
+        ? `Saved daily automation for "${keywords}".`
+        : `Saved automation for "${keywords}" on ${targetDate}.`;
+    }
+    await loadExclusiveAutomations();
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Error: ${err.message}`;
+  }
+});
+
+document.getElementById('exclusive-automations-list')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-auto-action]');
+  if (!btn) return;
+  const id = Number(btn.dataset.autoId);
+  const action = btn.dataset.autoAction;
+  const statusEl = document.getElementById('exclusive-automation-status');
+  const token = sessionStorage.getItem('exclusive_search_token') || '';
+
+  if (action === 'view') {
+    const auto = cachedAutomations.find((a) => a.id === id);
+    if (!auto) return;
+    const mapped = (auto.last_results || []).map((r) => ({
+      publisher: r.publisher,
+      edition: r.edition,
+      page_label: r.pageLabel,
+      page_url: r.pageUrl,
+      headline: r.headline,
+      excerpt: r.excerpt,
+      matched_keyword: (r.matchedTerms || [])[0] || auto.keywords,
+    }));
+    renderExclusiveResults(mapped, auto.keywords);
+    document.getElementById('exclusive-search-results')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return;
+  }
+
+  btn.disabled = true;
+  try {
+    if (action === 'delete') {
+      await fetch(`/api/exclusive-automations/${id}`, {
+        method: 'DELETE',
+        headers: { 'x-exclusive-token': token },
+      });
+    } else if (action === 'toggle') {
+      await fetch(`/api/exclusive-automations/${id}/toggle`, {
+        method: 'POST',
+        headers: { 'x-exclusive-token': token },
+      });
+    } else if (action === 'run') {
+      const date = document.getElementById('exclusive-date-input')?.value || currentDate;
+      const res = await fetch(`/api/exclusive-automations/${id}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-exclusive-token': token },
+        body: JSON.stringify({ date }),
+      });
+      const data = await res.json();
+      if (statusEl) {
+        statusEl.textContent = `Ran against ${data.scannedPagesCount || 0} scanned pages on ${data.issueDate}: ${(data.matches || []).length} match(es).`;
+      }
+      const mapped = (data.matches || []).map((r) => ({
+        publisher: r.publisher,
+        edition: r.edition,
+        page_label: r.pageLabel,
+        page_url: r.pageUrl,
+        headline: r.headline,
+        excerpt: r.excerpt,
+        matched_keyword: (r.matchedTerms || [])[0] || '',
+      }));
+      renderExclusiveResults(mapped, data.automation?.keywords || '');
+    }
+    await loadExclusiveAutomations();
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function updateExclusiveTermsPreview() {
   const input = document.getElementById('exclusive-keywords-input');

@@ -208,6 +208,26 @@
 
           <div id="exclusive-search-results" class="cards-grid"></div>
 
+          <section class="spotlight-automation-card" aria-label="Exclusive Search Automation">
+            <div class="automation-head">
+              <div>
+                <h3 class="automation-title">Scheduled Exclusive Automations</h3>
+                <p class="automation-sub">Automatically run an exclusive keyword search when tomorrow’s or daily scans complete.</p>
+              </div>
+            </div>
+            <form id="exclusive-automation-form" class="automation-form">
+              <input type="text" id="auto-keywords-input" class="automation-input" placeholder="e.g. aasha latha, ఆశాలత" aria-label="Automation keywords" required>
+              <select id="auto-mode-select" class="spotlight-date" aria-label="Schedule frequency">
+                <option value="once">Once (Target date)</option>
+                <option value="daily">Every day (Daily)</option>
+              </select>
+              <input type="date" id="auto-date-input" class="spotlight-date" aria-label="Target date">
+              <button type="submit" id="auto-save-btn" class="btn btn-primary btn-sm">Save Automation</button>
+            </form>
+            <div id="exclusive-automation-status" class="spotlight-status" role="status" aria-live="polite"></div>
+            <div id="exclusive-automations-list" class="automation-list"></div>
+          </section>
+
           <details class="keywords-defaults-disclosure">
             <summary>Default Monitored Keywords (Daily Scan &amp; Telegram Digest)</summary>
             <div id="keywords-defaults-box" style="margin-top: 14px;"></div>

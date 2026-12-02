@@ -704,3 +704,93 @@ export function recordTelegramDelivery({ issueDate, digestHash, messageId = null
       delivered_at = excluded.delivered_at
   `).run(issueDate, digestHash, messageId ? String(messageId) : null, status, now);
 }
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS exclusive_automations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT,
+    keywords TEXT NOT NULL,
+    schedule_mode TEXT NOT NULL DEFAULT 'once',
+    target_date TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_date TEXT,
+    last_match_count INTEGER DEFAULT 0,
+    last_results_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+`);
+
+function parseAutomationRow(row) {
+  if (!row) return null;
+  let lastResults = [];
+  if (row.last_results_json) {
+    try {
+      lastResults = JSON.parse(row.last_results_json);
+    } catch {
+      lastResults = [];
+    }
+  }
+  return {
+    id: row.id,
+    label: row.label || row.keywords,
+    keywords: row.keywords,
+    schedule_mode: row.schedule_mode,
+    target_date: row.target_date,
+    enabled: Boolean(row.enabled),
+    last_run_date: row.last_run_date,
+    last_match_count: row.last_match_count || 0,
+    last_results: lastResults,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export function listExclusiveAutomations() {
+  return db
+    .prepare(`SELECT * FROM exclusive_automations ORDER BY enabled DESC, id DESC`)
+    .all()
+    .map(parseAutomationRow);
+}
+
+export function getExclusiveAutomationById(id) {
+  const row = db.prepare(`SELECT * FROM exclusive_automations WHERE id = ?`).get(Number(id));
+  return parseAutomationRow(row);
+}
+
+export function createExclusiveAutomation({ label = null, keywords, scheduleMode = 'once', targetDate = null }) {
+  const now = new Date().toISOString();
+  const mode = scheduleMode === 'daily' ? 'daily' : 'once';
+  const dateVal = mode === 'once' ? targetDate : null;
+  const info = db
+    .prepare(`
+      INSERT INTO exclusive_automations (label, keywords, schedule_mode, target_date, enabled, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 1, ?, ?)
+    `)
+    .run(label || keywords, keywords, mode, dateVal, now, now);
+  return getExclusiveAutomationById(info.lastInsertRowid);
+}
+
+export function setExclusiveAutomationEnabled(id, enabled) {
+  const now = new Date().toISOString();
+  db.prepare(`UPDATE exclusive_automations SET enabled = ?, updated_at = ? WHERE id = ?`).run(enabled ? 1 : 0, now, Number(id));
+  return getExclusiveAutomationById(id);
+}
+
+export function deleteExclusiveAutomation(id) {
+  db.prepare(`DELETE FROM exclusive_automations WHERE id = ?`).run(Number(id));
+}
+
+export function recordExclusiveAutomationRun(id, { runDate, matchCount, results = [], disableAfterRun = false }) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE exclusive_automations
+    SET last_run_date = ?,
+        last_match_count = ?,
+        last_results_json = ?,
+        enabled = CASE WHEN ? = 1 THEN 0 ELSE enabled END,
+        updated_at = ?
+    WHERE id = ?
+  `).run(runDate, matchCount, JSON.stringify(results), disableAfterRun ? 1 : 0, now, Number(id));
+  return getExclusiveAutomationById(id);
+}

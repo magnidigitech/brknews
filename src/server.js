@@ -18,8 +18,13 @@ import {
   upsertPublication,
   setPublicationEnabled,
   getScannedPagesForDate,
+  listExclusiveAutomations,
+  getExclusiveAutomationById,
+  createExclusiveAutomation,
+  setExclusiveAutomationEnabled,
+  deleteExclusiveAutomation,
 } from './db.js';
-import { runScan, startScan, stopActiveScan, scanUploadedFile, isScanRunning, getActiveScanInfo } from './scanner.js';
+import { runScan, startScan, stopActiveScan, runExclusiveAutomation, scanUploadedFile, isScanRunning, getActiveScanInfo } from './scanner.js';
 import { matchExclusiveKeywords, getDefaultKeywordsSummary } from './matcher.js';
 import { importScanBundle, pushScanToRemote } from './sync.js';
 import { discoverCapitalVoiceIssue } from './adapters/capitalvoice.js';
@@ -711,6 +716,58 @@ app.post('/api/exclusive-search/unlock', (req, res) => {
     return res.status(401).json({ error: 'Incorrect password.' });
   }
   return res.json({ ok: true, token: signExclusiveToken() });
+});
+
+function requireExclusiveToken(req, res, next) {
+  const token = req.headers['x-exclusive-token'];
+  if (!verifyExclusiveToken(token)) {
+    return res.status(401).json({ error: 'Exclusive Search password required.' });
+  }
+  next();
+}
+
+app.get('/api/exclusive-automations', requireExclusiveToken, (_req, res) => {
+  res.json({ ok: true, automations: listExclusiveAutomations() });
+});
+
+app.post('/api/exclusive-automations', requireExclusiveToken, (req, res) => {
+  const keywords = String(req.body?.keywords || '').trim();
+  const scheduleMode = req.body?.scheduleMode === 'daily' ? 'daily' : 'once';
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.targetDate || '') ? req.body.targetDate : null;
+  const label = String(req.body?.label || '').trim() || keywords;
+
+  if (!keywords) {
+    return res.status(400).json({ error: 'Enter at least one keyword (comma-separated).' });
+  }
+  if (scheduleMode === 'once' && !targetDate) {
+    return res.status(400).json({ error: 'Select a valid target date for a one-time schedule.' });
+  }
+  const created = createExclusiveAutomation({ label, keywords, scheduleMode, targetDate });
+  res.status(201).json({ ok: true, automation: created });
+});
+
+app.post('/api/exclusive-automations/:id/toggle', requireExclusiveToken, (req, res) => {
+  const existing = getExclusiveAutomationById(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Automation not found.' });
+  const updated = setExclusiveAutomationEnabled(existing.id, !existing.enabled);
+  res.json({ ok: true, automation: updated });
+});
+
+app.post('/api/exclusive-automations/:id/run', requireExclusiveToken, (req, res) => {
+  const existing = getExclusiveAutomationById(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Automation not found.' });
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date || '')
+    ? req.body.date
+    : existing.target_date || todayKolkataIso();
+  const result = runExclusiveAutomation(existing, date);
+  res.json({ ok: true, issueDate: date, ...result });
+});
+
+app.delete('/api/exclusive-automations/:id', requireExclusiveToken, (req, res) => {
+  const existing = getExclusiveAutomationById(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Automation not found.' });
+  deleteExclusiveAutomation(existing.id);
+  res.json({ ok: true });
 });
 
 app.post('/api/exclusive-search', (req, res) => {

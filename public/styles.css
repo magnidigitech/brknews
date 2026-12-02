@@ -1638,3 +1638,84 @@ dialog::backdrop {
   width: 48px;
   height: 48px;
 }
+
+.spotlight-automation-card {
+  padding: 20px 22px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.automation-title {
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--ink-blue, #14365d);
+}
+
+.automation-sub {
+  margin: 0 0 14px;
+  font-size: 0.88rem;
+  color: var(--muted, #52606d);
+}
+
+.automation-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.automation-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.92rem;
+}
+
+.automation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.automation-empty {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted, #52606d);
+}
+
+.automation-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  background: #f8f7f4;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 10px;
+}
+
+.automation-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.automation-row-meta {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: var(--muted, #52606d);
+}
+
+.automation-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

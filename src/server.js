@@ -144,6 +144,10 @@ function isAuthenticatedRequest(req) {
   return false;
 }
 
+app.get('/health', (_req, res) => {
+  res.status(200).json({ ok: true });
+});
+
 app.get('/login', (req, res) => {
   if (!AUTH_ENABLED || verifySessionToken(getCookie(req, SESSION_COOKIE_NAME))) {
     return res.redirect('/');
@@ -204,6 +208,7 @@ app.get('/logout', handleLogout);
 if (AUTH_ENABLED) {
   app.use((req, res, next) => {
     if (
+      req.path === '/health' ||
       req.path === '/login' ||
       req.path === '/logout' ||
       req.path === '/styles.css' ||
@@ -220,6 +225,9 @@ if (AUTH_ENABLED) {
     }
     if (req.path.startsWith('/api/')) {
       return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (req.path === '/') {
+      return res.status(200).sendFile(path.resolve(process.cwd(), 'public', 'login.html'));
     }
     return res.redirect('/login');
   });

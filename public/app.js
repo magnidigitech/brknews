@@ -91,6 +91,18 @@ function restoreTabFromHashOrStorage() {
     }
     return;
   }
+  if (currentPage === 'status') {
+    if (hashId === 'upload') {
+      setTimeout(() => document.getElementById('upload-file')?.focus(), 50);
+    }
+    return;
+  }
+  if (currentPage === 'keywords') {
+    if (!sessionStorage.getItem('exclusive_search_token')) {
+      setTimeout(() => document.getElementById('exclusive-password-input')?.focus(), 50);
+    }
+    return;
+  }
   if (currentPage !== 'dashboard') return;
 
   let savedId = hashId;
@@ -99,15 +111,19 @@ function restoreTabFromHashOrStorage() {
       savedId = sessionStorage.getItem('epaper_active_tab') || '';
     } catch { }
   }
-  if (savedId === 'tab-review') {
+  const routeMap = {
+    'tab-review': '/review',
+    'tab-history': '/history',
+    'hist-tab-exclusive': '/history#exclusive',
+    'hist-tab-mentions': '/history#mentions',
+    'tab-epapers': '/epapers',
+    'tab-keywords': '/keywords',
+    'tab-status': '/status',
+    'tab-publications': '/publications',
+  };
+  if (routeMap[savedId]) {
     try { sessionStorage.removeItem('epaper_active_tab'); } catch { }
-    window.location.replace('/review');
-    return;
-  }
-  if (savedId === 'tab-history' || savedId === 'hist-tab-exclusive' || savedId === 'hist-tab-mentions') {
-    try { sessionStorage.removeItem('epaper_active_tab'); } catch { }
-    const suffix = savedId === 'hist-tab-exclusive' ? '#exclusive' : savedId === 'hist-tab-mentions' ? '#mentions' : '';
-    window.location.replace(`/history${suffix}`);
+    window.location.replace(routeMap[savedId]);
     return;
   }
   const initialTab = tabs.find((t) => t.id === savedId);
@@ -818,8 +834,7 @@ document.addEventListener('click', async (e) => {
   const id = btn.dataset.pubId;
 
   if (action === 'go-upload') {
-    activateTab(document.getElementById('tab-status'));
-    document.getElementById('upload-file')?.focus();
+    window.location.href = '/status#upload';
     return;
   }
 

@@ -31,28 +31,28 @@
 
   <nav class="subnav" aria-label="Dashboard sections">
     <div class="container">
-      <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Monitor views">
-        <button type="button" role="tab" id="tab-today" aria-selected="true" focusgroupstart data-panel="panel-today">
+      <div class="tablist" aria-label="Monitor views">
+        <a href="/" class="subnav-link" id="nav-today" aria-current="page">
           Mentions <span class="badge" id="badge-today">0</span>
-        </button>
+        </a>
         <a href="/review" class="subnav-link" id="nav-review">
           Needs Review <span class="badge badge-warn" id="badge-review">0</span>
         </a>
         <a href="/history" class="subnav-link" id="nav-history">
           History <span class="badge" id="badge-history">0</span>
         </a>
-        <button type="button" role="tab" id="tab-epapers" aria-selected="false" data-panel="panel-epapers">
+        <a href="/epapers" class="subnav-link" id="nav-epapers">
           E-Papers <span class="badge" id="badge-epapers">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-keywords" aria-selected="false" data-panel="panel-keywords">
+        </a>
+        <a href="/keywords" class="subnav-link" id="nav-keywords">
           Keywords
-        </button>
-        <button type="button" role="tab" id="tab-status" aria-selected="false" data-panel="panel-status">
+        </a>
+        <a href="/status" class="subnav-link" id="nav-status">
           Scan Status &amp; Upload
-        </button>
-        <button type="button" role="tab" id="tab-publications" aria-selected="false" data-panel="panel-publications">
+        </a>
+        <a href="/publications" class="subnav-link" id="nav-publications">
           Publications
-        </button>
+        </a>
       </div>
     </div>
   </nav>
@@ -99,257 +99,8 @@
         <div id="today-empty-state"></div>
         <div id="today-mentions-list" class="cards-grid"></div>
       </section>
-
-      <section role="tabpanel" id="panel-epapers" aria-labelledby="tab-epapers" hidden class="tab-panel">
-        <div class="coverage-header" style="margin-bottom: 16px;">
-          <div>
-            <h2 class="coverage-title">E-Papers</h2>
-            <p id="epapers-date-label" class="coverage-date"></p>
-          </div>
-        </div>
-        <div id="epapers-today-grid" class="epapers-grid"></div>
-      </section>
-
-      <section role="tabpanel" id="panel-keywords" aria-labelledby="tab-keywords" hidden class="tab-panel">
-        <div id="exclusive-lock-screen" class="spotlight-lock-card">
-          <h2 class="spotlight-title">Exclusive Search Locked</h2>
-          <p class="spotlight-sub">Enter the Exclusive Search password to access custom keyword searches.</p>
-          <form id="exclusive-unlock-form" class="spotlight-unlock-form">
-            <input type="password" id="exclusive-password-input" class="spotlight-lock-input" placeholder="Enter password" autocomplete="current-password" required>
-            <button type="submit" id="exclusive-unlock-btn" class="btn btn-primary btn-sm">Unlock</button>
-          </form>
-          <div id="exclusive-unlock-error" class="spotlight-lock-error" role="alert"></div>
-        </div>
-
-        <div id="exclusive-unlocked-view" class="spotlight-shell" hidden>
-          <div class="spotlight-hero">
-            <h2 class="spotlight-title">Exclusive Search</h2>
-            <p class="spotlight-sub">Search any comma-separated names or phrases directly across all newspapers — independent of default keywords.</p>
-
-            <form id="exclusive-search-form" class="spotlight-form">
-              <div class="spotlight-bar">
-                <svg class="spotlight-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                  <circle cx="9" cy="9" r="6.2"/>
-                  <path d="M13.8 13.8 17.5 17.5" stroke-linecap="round"/>
-                </svg>
-                <input
-                  type="text"
-                  id="exclusive-keywords-input"
-                  class="spotlight-input"
-                  placeholder="Type comma-separated keywords (e.g. భాష్యం సాకేత్ రామ్, Bhashyam Saketh Ram, Amaravati)…"
-                  required
-                >
-                <div class="spotlight-actions">
-                  <input type="date" id="exclusive-date-input" class="spotlight-date" aria-label="Issue date">
-                  <button type="submit" id="exclusive-search-btn" class="btn btn-primary btn-sm">Search Scanned</button>
-                  <button type="button" id="exclusive-live-scan-btn" class="btn btn-secondary btn-sm">Live Scan</button>
-                </div>
-              </div>
-              <div id="exclusive-terms-preview" class="spotlight-terms" aria-live="polite"></div>
-            </form>
-
-            <section id="exclusive-progress-panel" class="progress-panel spotlight-progress" aria-label="Exclusive scan progress" hidden>
-              <div class="progress-head">
-                <div class="progress-title-row">
-                  <span id="exclusive-spinner" class="spinner" aria-hidden="true"></span>
-                  <strong id="exclusive-progress-headline" role="status" aria-live="polite">Preparing exclusive scan…</strong>
-                </div>
-                <div class="progress-meta">
-                  <span id="exclusive-progress-elapsed" class="progress-elapsed"></span>
-                  <span id="exclusive-progress-counts" class="progress-counts"></span>
-                  <button type="button" id="stop-exclusive-scan-btn" class="btn btn-danger btn-sm" hidden>Stop scan</button>
-                </div>
-              </div>
-              <progress id="exclusive-progress-bar" aria-labelledby="exclusive-progress-headline"></progress>
-              <ul id="exclusive-progress-publishers" class="progress-publishers"></ul>
-            </section>
-
-            <div id="exclusive-search-status" class="spotlight-status" role="status" aria-live="polite"></div>
-          </div>
-
-          <div id="exclusive-search-results" class="cards-grid"></div>
-
-          <section class="spotlight-automation-card" aria-label="Exclusive Search Automation">
-            <div class="automation-head">
-              <div>
-                <h3 class="automation-title">Scheduled Exclusive Automations</h3>
-                <p class="automation-sub">Automatically run an exclusive keyword search when tomorrow’s or daily scans complete.</p>
-              </div>
-            </div>
-            <form id="exclusive-automation-form" class="automation-form">
-              <input type="text" id="auto-keywords-input" class="automation-input" placeholder="e.g. aasha latha, ఆశాలత" aria-label="Automation keywords" required>
-              <select id="auto-mode-select" class="spotlight-date" aria-label="Schedule frequency">
-                <option value="once">Once (Target date)</option>
-                <option value="daily">Every day (Daily)</option>
-              </select>
-              <input type="date" id="auto-date-input" class="spotlight-date" aria-label="Target date">
-              <button type="submit" id="auto-save-btn" class="btn btn-primary btn-sm">Save Automation</button>
-            </form>
-            <div id="exclusive-automation-status" class="spotlight-status" role="status" aria-live="polite"></div>
-            <div id="exclusive-automations-list" class="automation-list"></div>
-          </section>
-
-          <details class="keywords-defaults-disclosure">
-            <summary>Default Monitored Keywords (Daily Scan &amp; Telegram Digest)</summary>
-            <div id="keywords-defaults-box" style="margin-top: 14px;"></div>
-          </details>
-        </div>
-      </section>
-
-      <section role="tabpanel" id="panel-status" aria-labelledby="tab-status" hidden class="tab-panel">
-        <div class="status-grid">
-          <div>
-            <h2 class="section-heading">Publisher Scan Status</h2>
-            <div id="source-status-list" class="source-cards"></div>
-
-            <h2 class="section-heading" style="margin-block-start: 2rem;">Recent Scan Runs</h2>
-            <div id="recent-scans-list" class="recent-scans"></div>
-
-            <h2 class="section-heading" style="margin-block-start: 2rem;">Daily Digest</h2>
-            <div id="digest-box" class="empty-box">
-              <pre id="digest-markdown" style="white-space:pre-wrap; margin:0 0 0.75rem; font-family:inherit; font-size:0.88rem;"></pre>
-              <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-                <button type="button" id="copy-digest-btn" class="btn btn-secondary btn-sm">Copy digest</button>
-                <button type="button" id="test-telegram-btn" class="btn btn-secondary btn-sm">Send Test Telegram</button>
-              </div>
-            </div>
-
-            <h2 class="section-heading" style="margin-block-start: 2rem;">Push Local Scan to Hostinger</h2>
-            <div class="empty-box">
-              <p class="panel-intro" style="margin-top:0;">Run scans fast on your Mac and push results (mentions, clippings, coverage) to Hostinger while keeping Hostinger independent.</p>
-              <form id="sync-hostinger-form" class="sync-form">
-                <div class="form-field">
-                  <label for="sync-remote-url">Hostinger URL</label>
-                  <input type="url" id="sync-remote-url" value="https://news.bhashyamramakrishna.in" required>
-                </div>
-                <div class="exclusive-controls-row">
-                  <div class="form-field">
-                    <label for="sync-username">Username</label>
-                    <input type="text" id="sync-username" placeholder="APP_AUTH_USER">
-                  </div>
-                  <div class="form-field">
-                    <label for="sync-password">Password</label>
-                    <input type="password" id="sync-password" placeholder="APP_AUTH_PASS">
-                  </div>
-                  <div class="form-field">
-                    <label for="sync-date-input">Issue date</label>
-                    <input type="date" id="sync-date-input">
-                  </div>
-                </div>
-                <button type="submit" id="sync-push-btn" class="btn btn-primary btn-sm">Push to Hostinger</button>
-                <div id="sync-feedback" class="upload-result" role="status" aria-live="polite"></div>
-              </form>
-            </div>
-          </div>
-
-          <aside class="upload-panel">
-            <h2 class="section-heading">Manual PDF / Image Upload</h2>
-            <p class="panel-intro">Upload an e-paper page image (JPG, PNG, WEBP) or PDF for issues the automated job cannot access.</p>
-            <form id="upload-form" method="POST" action="/api/upload" enctype="multipart/form-data">
-              <div class="form-field">
-                <label for="upload-file">PDF or page image <span aria-hidden="true">*</span></label>
-                <input type="file" id="upload-file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp" required>
-              </div>
-              <div class="form-field">
-                <label for="upload-publisher">Newspaper</label>
-                <select id="upload-publisher" name="publisher">
-                  <option value="Sakshi">Sakshi</option>
-                  <option value="Eenadu">Eenadu</option>
-                  <option value="ABN Andhra Jyothy">ABN Andhra Jyothy</option>
-                  <option value="Manual Upload">Other / Manual Upload</option>
-                </select>
-              </div>
-              <div class="form-field">
-                <label for="upload-edition">Edition</label>
-                <input type="text" id="upload-edition" name="edition" value="Guntur" required>
-              </div>
-              <div class="form-field">
-                <label for="upload-date">Issue date</label>
-                <input type="date" id="upload-date" name="issueDate" required>
-              </div>
-              <div class="form-field">
-                <label for="upload-page-label">Printed page label</label>
-                <input type="text" id="upload-page-label" name="pageLabel" placeholder="e.g., 04: Page">
-              </div>
-              <div class="form-field">
-                <label for="upload-page-url">Original page URL (optional)</label>
-                <input type="url" id="upload-page-url" name="pageUrl" placeholder="https://epaper.sakshi.com/...">
-              </div>
-              <button type="submit" id="upload-submit-btn" class="btn btn-primary btn-full">Scan Uploaded File</button>
-              <div id="upload-result" role="status" aria-live="polite" class="upload-result"></div>
-            </form>
-          </aside>
-        </div>
-      </section>
-      <section role="tabpanel" id="panel-publications" aria-labelledby="tab-publications" hidden class="tab-panel">
-        <div class="pub-header">
-          <div>
-            <h2 class="section-heading" style="margin:0;">Publications &amp; Editions</h2>
-            <p class="panel-intro" style="margin:0.25rem 0 0;">Manage monitored editions, test individual sources, and connect publisher sign-in sessions.</p>
-          </div>
-          <button type="button" id="open-add-pub-btn" class="btn btn-primary" command="show-modal" commandfor="add-pub-dialog">Add publication</button>
-        </div>
-        <div id="pub-status-msg" role="status" aria-live="polite" class="status-banner" hidden></div>
-        <div id="publications-list" class="source-cards"></div>
-      </section>
     </div>
   </main>
-
-  <dialog id="add-pub-dialog" aria-labelledby="add-pub-title" closedby="any">
-    <h1 id="add-pub-title" class="dialog-title">Add Publication or Edition</h1>
-    <form id="add-pub-form">
-      <fieldset class="dialog-fieldset">
-        <legend>How would you like to add?</legend>
-        <label class="radio-inline">
-          <input type="radio" name="addMode" value="catalog" checked autofocus> Choose supported publisher &amp; editions
-        </label>
-        <label class="radio-inline">
-          <input type="radio" name="addMode" value="url"> Paste an e-paper edition link
-        </label>
-      </fieldset>
-
-      <div id="add-mode-catalog">
-        <div class="form-field">
-          <label for="add-pub-select">Publisher</label>
-          <select id="add-pub-select" name="publisherKey">
-            <option value="eenadu">Eenadu</option>
-            <option value="andhrajyothy">ABN Andhra Jyothy</option>
-            <option value="sakshi">Sakshi</option>
-            <option value="visalaandhra">Visalaandhra</option>
-            <option value="surya">Surya</option>
-            <option value="vaartha">Vaartha</option>
-            <option value="prajasakti">Prajasakti</option>
-            <option value="prabhanews">Andhra Prabha</option>
-            <option value="journalistfile">Journalist File</option>
-            <option value="goodmorningandhra">Good Morning Andhra</option>
-            <option value="greatandhra">Great Andhra</option>
-            <option value="thehansindia">The Hans India</option>
-            <option value="andhrapatrika">Andhra Patrika</option>
-            <option value="capitalvoice">Capital Voice</option>
-          </select>
-        </div>
-        <fieldset class="dialog-fieldset">
-          <legend>Select editions</legend>
-          <div id="add-pub-editions" class="editions-checklist"></div>
-        </fieldset>
-      </div>
-
-      <div id="add-mode-url" hidden>
-        <div class="form-field">
-          <label for="add-pub-url">E-paper edition URL</label>
-          <input type="url" id="add-pub-url" name="url" placeholder="https://epaper.eenadu.net/Home/Index?eid=2">
-          <small class="hint">Supported publishers are validated against their reader before enabling. Unsupported publishers are saved as “Adapter needed”.</small>
-        </div>
-      </div>
-
-      <div id="add-pub-feedback" role="status" aria-live="polite" class="upload-result"></div>
-
-      <div class="dialog-actions">
-        <button type="button" id="close-add-pub-btn" class="btn btn-secondary">Cancel</button>
-        <button type="submit" id="submit-add-pub-btn" class="btn btn-primary">Add &amp; Validate</button>
-      </div>
-    </form>
-  </dialog>
 
   <dialog id="clipping-modal" class="dialog-card clipping-modal" aria-labelledby="clipping-modal-title">
     <div class="clipping-modal-head">

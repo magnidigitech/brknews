@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>E-Papers — Guntur E-Paper Monitor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body data-page="epapers">
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <h1>Guntur E-Paper Monitor</h1>
+        <p class="subtitle">Rajya Sabha MP Sri Bhashyam Ramakrishna</p>
+      </div>
+
+      <form id="controls-form" class="controls-bar" aria-label="Issue date and scan controls">
+        <div class="control-field">
+          <label for="issue-date" class="visually-hidden">Issue date</label>
+          <input type="date" id="issue-date" name="date" required aria-label="Issue date">
+        </div>
+        <button type="submit" id="load-date-btn" class="btn btn-masthead-secondary">Load issue</button>
+        <button type="button" id="scan-now-btn" class="btn btn-masthead-primary">Scan now</button>
+        <a href="/logout" id="logout-btn" class="btn btn-masthead-secondary" hidden>Sign out</a>
+      </form>
+    </div>
+  </header>
+
+  <nav class="subnav" aria-label="Dashboard sections">
+    <div class="container">
+      <div class="tablist" aria-label="Monitor views">
+        <a href="/" class="subnav-link">
+          Mentions <span class="badge" id="badge-today">0</span>
+        </a>
+        <a href="/review" class="subnav-link">
+          Needs Review <span class="badge badge-warn" id="badge-review">0</span>
+        </a>
+        <a href="/history" class="subnav-link">
+          History <span class="badge" id="badge-history">0</span>
+        </a>
+        <a href="/epapers" class="subnav-link" aria-current="page">
+          E-Papers <span class="badge" id="badge-epapers">0</span>
+        </a>
+        <a href="/keywords" class="subnav-link">
+          Keywords
+        </a>
+        <a href="/status" class="subnav-link">
+          Scan Status &amp; Upload
+        </a>
+        <a href="/publications" class="subnav-link">
+          Publications
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container main-content">
+    <div id="live-status" class="status-banner" role="status" aria-live="polite" hidden></div>
+
+    <div class="coverage-header" style="margin-bottom: 16px;">
+      <div>
+        <h2 class="coverage-title">E-Papers</h2>
+        <p id="epapers-date-label" class="coverage-date"></p>
+      </div>
+    </div>
+    <div id="epapers-today-grid" class="epapers-grid"></div>
+  </main>
+
+  <dialog id="stop-scan-dialog" class="dialog-card stop-scan-dialog" aria-labelledby="stop-scan-title">
+    <h1 id="stop-scan-title" class="dialog-title">Stop current scan?</h1>
+    <p class="dialog-copy">Any newspapers and pages already scanned will be kept, but remaining papers will be skipped.</p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" class="btn btn-secondary" autofocus>Keep scanning</button>
+      <button value="confirm" class="btn btn-danger">Stop scan</button>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-action-dialog" class="dialog-card stop-scan-dialog" aria-labelledby="confirm-action-title">
+    <h1 id="confirm-action-title" class="dialog-title">Confirm action?</h1>
+    <p id="confirm-action-copy" class="dialog-copy"></p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+      <button id="confirm-action-ok-btn" value="confirm" class="btn btn-danger">Confirm</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

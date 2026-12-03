@@ -248,6 +248,22 @@ app.get('/history', (req, res) => {
   res.sendFile(path.resolve(process.cwd(), 'public', 'history.html'));
 });
 
+app.get('/epapers', (req, res) => {
+  res.sendFile(path.resolve(process.cwd(), 'public', 'epapers.html'));
+});
+
+app.get('/keywords', (req, res) => {
+  res.sendFile(path.resolve(process.cwd(), 'public', 'keywords.html'));
+});
+
+app.get('/status', (req, res) => {
+  res.sendFile(path.resolve(process.cwd(), 'public', 'status.html'));
+});
+
+app.get('/publications', (req, res) => {
+  res.sendFile(path.resolve(process.cwd(), 'public', 'publications.html'));
+});
+
 function publisherCacheDir(publisher) {
   const p = (publisher || '').toLowerCase();
   if (p.includes('eenadu')) return 'eenadu';

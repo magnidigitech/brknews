@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Publications — Guntur E-Paper Monitor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body data-page="publications">
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <h1>Guntur E-Paper Monitor</h1>
+        <p class="subtitle">Rajya Sabha MP Sri Bhashyam Ramakrishna</p>
+      </div>
+
+      <form id="controls-form" class="controls-bar" aria-label="Issue date and scan controls">
+        <div class="control-field">
+          <label for="issue-date" class="visually-hidden">Issue date</label>
+          <input type="date" id="issue-date" name="date" required aria-label="Issue date">
+        </div>
+        <button type="submit" id="load-date-btn" class="btn btn-masthead-secondary">Load issue</button>
+        <button type="button" id="scan-now-btn" class="btn btn-masthead-primary">Scan now</button>
+        <a href="/logout" id="logout-btn" class="btn btn-masthead-secondary" hidden>Sign out</a>
+      </form>
+    </div>
+  </header>
+
+  <nav class="subnav" aria-label="Dashboard sections">
+    <div class="container">
+      <div class="tablist" aria-label="Monitor views">
+        <a href="/" class="subnav-link">
+          Mentions <span class="badge" id="badge-today">0</span>
+        </a>
+        <a href="/review" class="subnav-link">
+          Needs Review <span class="badge badge-warn" id="badge-review">0</span>
+        </a>
+        <a href="/history" class="subnav-link">
+          History <span class="badge" id="badge-history">0</span>
+        </a>
+        <a href="/epapers" class="subnav-link">
+          E-Papers <span class="badge" id="badge-epapers">0</span>
+        </a>
+        <a href="/keywords" class="subnav-link">
+          Keywords
+        </a>
+        <a href="/status" class="subnav-link">
+          Scan Status &amp; Upload
+        </a>
+        <a href="/publications" class="subnav-link" aria-current="page">
+          Publications
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container main-content">
+    <div id="live-status" class="status-banner" role="status" aria-live="polite" hidden></div>
+
+    <div class="pub-header">
+      <div>
+        <h2 class="section-heading" style="margin:0;">Publications &amp; Editions</h2>
+        <p class="panel-intro" style="margin:0.25rem 0 0;">Manage monitored editions, test individual sources, and connect publisher sign-in sessions.</p>
+      </div>
+      <button type="button" id="open-add-pub-btn" class="btn btn-primary" command="show-modal" commandfor="add-pub-dialog">Add publication</button>
+    </div>
+    <div id="pub-status-msg" role="status" aria-live="polite" class="status-banner" hidden></div>
+    <div id="publications-list" class="source-cards"></div>
+  </main>
+
+  <dialog id="add-pub-dialog" aria-labelledby="add-pub-title" closedby="any">
+    <h1 id="add-pub-title" class="dialog-title">Add Publication or Edition</h1>
+    <form id="add-pub-form">
+      <fieldset class="dialog-fieldset">
+        <legend>How would you like to add?</legend>
+        <label class="radio-inline">
+          <input type="radio" name="addMode" value="catalog" checked autofocus> Choose supported publisher &amp; editions
+        </label>
+        <label class="radio-inline">
+          <input type="radio" name="addMode" value="url"> Paste an e-paper edition link
+        </label>
+      </fieldset>
+
+      <div id="add-mode-catalog">
+        <div class="form-field">
+          <label for="add-pub-select">Publisher</label>
+          <select id="add-pub-select" name="publisherKey">
+            <option value="eenadu">Eenadu</option>
+            <option value="andhrajyothy">ABN Andhra Jyothy</option>
+            <option value="sakshi">Sakshi</option>
+            <option value="visalaandhra">Visalaandhra</option>
+            <option value="surya">Surya</option>
+            <option value="vaartha">Vaartha</option>
+            <option value="prajasakti">Prajasakti</option>
+            <option value="prabhanews">Andhra Prabha</option>
+            <option value="journalistfile">Journalist File</option>
+            <option value="goodmorningandhra">Good Morning Andhra</option>
+            <option value="greatandhra">Great Andhra</option>
+            <option value="thehansindia">The Hans India</option>
+            <option value="andhrapatrika">Andhra Patrika</option>
+            <option value="capitalvoice">Capital Voice</option>
+            <option value="penpower">Pen Power</option>
+          </select>
+        </div>
+        <fieldset class="dialog-fieldset">
+          <legend>Select editions</legend>
+          <div id="add-pub-editions" class="editions-checklist"></div>
+        </fieldset>
+      </div>
+
+      <div id="add-mode-url" hidden>
+        <div class="form-field">
+          <label for="add-pub-url">E-paper edition URL</label>
+          <input type="url" id="add-pub-url" name="url" placeholder="https://epaper.eenadu.net/Home/Index?eid=2">
+          <small class="hint">Supported publishers are validated against their reader before enabling. Unsupported publishers are saved as “Adapter needed”.</small>
+        </div>
+      </div>
+
+      <div id="add-pub-feedback" role="status" aria-live="polite" class="upload-result"></div>
+
+      <div class="dialog-actions">
+        <button type="button" id="close-add-pub-btn" class="btn btn-secondary">Cancel</button>
+        <button type="submit" id="submit-add-pub-btn" class="btn btn-primary">Add &amp; Validate</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="stop-scan-dialog" class="dialog-card stop-scan-dialog" aria-labelledby="stop-scan-title">
+    <h1 id="stop-scan-title" class="dialog-title">Stop current scan?</h1>
+    <p class="dialog-copy">Any newspapers and pages already scanned will be kept, but remaining papers will be skipped.</p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" class="btn btn-secondary" autofocus>Keep scanning</button>
+      <button value="confirm" class="btn btn-danger">Stop scan</button>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-action-dialog" class="dialog-card stop-scan-dialog" aria-labelledby="confirm-action-title">
+    <h1 id="confirm-action-title" class="dialog-title">Confirm action?</h1>
+    <p id="confirm-action-copy" class="dialog-copy"></p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+      <button id="confirm-action-ok-btn" value="confirm" class="btn btn-danger">Confirm</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

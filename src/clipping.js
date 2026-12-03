@@ -28,6 +28,7 @@ function publisherSlug(publisher) {
   if (p.includes('hans india') || p.includes('thehansindia')) return 'thehansindia';
   if (p.includes('patrika')) return 'andhrapatrika';
   if (p.includes('capital')) return 'capitalvoice';
+  if (p.includes('pen power') || p.includes('penpower')) return 'penpower';
   return p.replace(/[^a-z0-9_-]/g, '') || 'other';
 }
 
@@ -89,8 +90,8 @@ function parseTsv(tsv) {
 function findMatchedWordHits(words, customKeywords = null) {
   const customTerms = customKeywords
     ? (Array.isArray(customKeywords) ? customKeywords : String(customKeywords).split(','))
-        .map((t) => normalizeText(t).toLowerCase())
-        .filter(Boolean)
+      .map((t) => normalizeText(t).toLowerCase())
+      .filter(Boolean)
     : null;
 
   const hits = [];
@@ -639,7 +640,7 @@ async function locateMatchedWordsWithOffsets(ocrImagePath, pageW, pageH, customK
         }
       }
     } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => { });
     }
   }
 
@@ -835,11 +836,11 @@ export async function generateMentionClipping({
 
   const scaledAnchor = box.anchor
     ? {
-        minX: box.anchor.minX * scaleX,
-        minY: box.anchor.minY * scaleY,
-        maxX: box.anchor.maxX * scaleX,
-        maxY: box.anchor.maxY * scaleY,
-      }
+      minX: box.anchor.minX * scaleX,
+      minY: box.anchor.minY * scaleY,
+      maxX: box.anchor.maxX * scaleX,
+      maxY: box.anchor.maxY * scaleY,
+    }
     : null;
 
   const refined = await refineCropWithPixelAnalysis({

@@ -264,6 +264,7 @@ function publisherCacheDir(publisher) {
   if (p.includes('hans india') || p.includes('thehansindia')) return 'thehansindia';
   if (p.includes('patrika')) return 'andhrapatrika';
   if (p.includes('capital')) return 'capitalvoice';
+  if (p.includes('pen power') || p.includes('penpower')) return 'penpower';
   return null;
 }
 

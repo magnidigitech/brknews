@@ -69,6 +69,9 @@ export function buildEditionCheckUrl(pub, isoDate) {
     const prefix = pub.edition_slug || 'andhrapatrika-vja-main-edition-telugu-daily';
     return `https://www.andhrapatrikaa.com/edition/${prefix}-${mon}-${dd}-${yyyy}`;
   }
+  if (pub.adapter_key === 'penpower') {
+    return `https://epaper.penpower.in/paper.php?date=${encodeURIComponent(isoDate)}&edition=${encodeURIComponent(pub.edition_id || '22')}`;
+  }
   return pub.source_url;
 }
 

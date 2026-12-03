@@ -31,6 +31,7 @@ import { scanGreatAndhra } from './adapters/greatandhra.js';
 import { scanTheHansIndia } from './adapters/thehansindia.js';
 import { scanAndhraPatrika } from './adapters/andhrapatrika.js';
 import { scanCapitalVoice } from './adapters/capitalvoice.js';
+import { scanPenPower } from './adapters/penpower.js';
 import { generateAndDeliverDigest, deliverExclusiveAutomationTelegram } from './digest.js';
 
 let activeScan = null;
@@ -442,6 +443,7 @@ export async function runScan(
     thehansindia: scanTheHansIndia,
     andhrapatrika: scanAndhraPatrika,
     capitalvoice: scanCapitalVoice,
+    penpower: scanPenPower,
   };
 
   const deepMode = (process.env.OCR_DEEP_FALLBACK || 'scheduled').toLowerCase();

@@ -171,6 +171,7 @@ const PUBLISHER_LOGOS = {
   'The Hans India': '/logos/thehansindia.png',
   'Andhra Patrika': '/logos/andhrapatrika.png',
   'Capital Voice': '/logos/capitalvoice.png',
+  'Pen Power': '/logos/penpower.webp',
 };
 
 function renderPublisherLogo(publisher, size = 'sm') {

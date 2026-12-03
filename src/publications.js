@@ -128,6 +128,15 @@ export const SUPPORTED_CATALOG = {
       { editionId: 'main', editionName: 'MAIN', editionSlug: 'main', sourceUrl: 'https://epaper.capitalvoice.in/' },
     ],
   },
+  penpower: {
+    publisher: 'Pen Power',
+    adapterKey: 'penpower',
+    requiresAuth: false,
+    language: 'Telugu',
+    editions: [
+      { editionId: '22', editionName: 'Guntur', editionSlug: 'guntur', sourceUrl: 'https://epaper.penpower.in/paper.php?edition=22' },
+    ],
+  },
 };
 
 export function parseEditionUrl(rawUrl) {
@@ -303,6 +312,19 @@ export function parseEditionUrl(rawUrl) {
       editionSlug: 'main',
       editionName: 'MAIN',
       sourceUrl: rawUrl,
+      requiresAuth: false,
+      language: 'Telugu',
+    };
+  }
+  if (host.includes('penpower.in')) {
+    const editionParam = u.searchParams.get('edition') || '22';
+    return {
+      publisher: 'Pen Power',
+      adapterKey: 'penpower',
+      editionId: editionParam,
+      editionSlug: editionParam === '22' ? 'guntur' : `edition-${editionParam}`,
+      editionName: editionParam === '22' ? 'Guntur' : `Edition ${editionParam}`,
+      sourceUrl: `https://epaper.penpower.in/paper.php?edition=${encodeURIComponent(editionParam)}`,
       requiresAuth: false,
       language: 'Telugu',
     };

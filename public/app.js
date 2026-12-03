@@ -78,20 +78,36 @@ for (const tab of tabs) {
   });
 }
 
-// Restore previously active tab across refreshes (including legacy #hist-tab-* hashes)
+// Restore previously active tab or route across refreshes
+const currentPage = document.body?.dataset?.page || 'dashboard';
+
 function restoreTabFromHashOrStorage() {
-  let savedId = window.location.hash ? window.location.hash.slice(1) : '';
+  const hashId = window.location.hash ? window.location.hash.slice(1) : '';
+  if (currentPage === 'history') {
+    if (hashId === 'exclusive' || hashId === 'hist-tab-exclusive') {
+      switchHistorySubtab('exclusive');
+    } else if (hashId === 'mentions' || hashId === 'hist-tab-mentions') {
+      switchHistorySubtab('mentions');
+    }
+    return;
+  }
+  if (currentPage !== 'dashboard') return;
+
+  let savedId = hashId;
   if (!savedId) {
     try {
       savedId = sessionStorage.getItem('epaper_active_tab') || '';
     } catch { }
   }
-  if (savedId === 'hist-tab-exclusive' || savedId === 'hist-tab-mentions') {
-    const histTab = document.getElementById('tab-history');
-    if (histTab) {
-      activateTab(histTab, { persist: true });
-      switchHistorySubtab(savedId === 'hist-tab-exclusive' ? 'exclusive' : 'mentions');
-    }
+  if (savedId === 'tab-review') {
+    try { sessionStorage.removeItem('epaper_active_tab'); } catch { }
+    window.location.replace('/review');
+    return;
+  }
+  if (savedId === 'tab-history' || savedId === 'hist-tab-exclusive' || savedId === 'hist-tab-mentions') {
+    try { sessionStorage.removeItem('epaper_active_tab'); } catch { }
+    const suffix = savedId === 'hist-tab-exclusive' ? '#exclusive' : savedId === 'hist-tab-mentions' ? '#mentions' : '';
+    window.location.replace(`/history${suffix}`);
     return;
   }
   const initialTab = tabs.find((t) => t.id === savedId);
@@ -333,6 +349,7 @@ function formatPublisherLiveLine(name, info) {
 }
 
 function renderProgressPanel(scanInfo) {
+  if (!progressPanel) return;
   if (!scanInfo || !scanInfo.progress) {
     progressPanel.hidden = true;
     stopElapsedTicker();
@@ -430,18 +447,21 @@ async function refreshLiveMentions(date) {
     const data = await res.json();
     if (data.selectedDate !== currentDate) return;
 
-    document.getElementById('badge-today').textContent = data.todayMentions.length;
-    document.getElementById('badge-review').textContent = data.needsReview.length;
-    document.getElementById('badge-history').textContent = data.history.length;
+    const bToday = document.getElementById('badge-today');
+    const bReview = document.getElementById('badge-review');
+    const bHistory = document.getElementById('badge-history');
+    if (bToday) bToday.textContent = data.todayMentions.length;
+    if (bReview) bReview.textContent = data.needsReview.length;
+    if (bHistory) bHistory.textContent = data.history.length;
 
     const todayList = document.getElementById('today-mentions-list');
-    const emptyEl = document.getElementById('today-empty');
-    if (data.todayMentions.length > 0) {
-      emptyEl.innerHTML = '';
+    const emptyEl = document.getElementById('today-empty-state');
+    if (todayList && data.todayMentions.length > 0) {
+      if (emptyEl) emptyEl.innerHTML = '';
       todayList.innerHTML = data.todayMentions.map((m) => renderMentionCard(m)).join('');
     }
     const reviewList = document.getElementById('review-list');
-    if (data.needsReview.length > 0) {
+    if (reviewList && data.needsReview.length > 0) {
       reviewList.innerHTML = data.needsReview.map((m) => renderMentionCard(m, { showReviewButtons: true })).join('');
     }
   } catch {
@@ -498,8 +518,8 @@ async function loadDashboard(date) {
   currentDate = data.selectedDate;
   const logoutBtn = document.getElementById('logout-btn');
   if (logoutBtn) logoutBtn.hidden = !data.authEnabled;
-  if (!dateInput.value) dateInput.value = data.selectedDate;
-  if (!uploadDateInput.value) uploadDateInput.value = data.selectedDate;
+  if (dateInput && !dateInput.value) dateInput.value = data.selectedDate;
+  if (uploadDateInput && !uploadDateInput.value) uploadDateInput.value = data.selectedDate;
   const exDateEl = document.getElementById('exclusive-date-input');
   if (exDateEl && !exDateEl.value) exDateEl.value = data.selectedDate;
   const syncDateEl = document.getElementById('sync-date-input');
@@ -508,14 +528,19 @@ async function loadDashboard(date) {
   const dateLabelEl = document.getElementById('coverage-date-label');
   if (dateLabelEl) dateLabelEl.textContent = formatReadableDate(data.selectedDate);
 
-  document.getElementById('badge-today').textContent = data.todayMentions.length;
-  document.getElementById('badge-review').textContent = data.needsReview.length;
-  document.getElementById('badge-history').textContent = data.history.length;
+  const bToday = document.getElementById('badge-today');
+  const bReview = document.getElementById('badge-review');
+  const bHistory = document.getElementById('badge-history');
+  if (bToday) bToday.textContent = data.todayMentions.length;
+  if (bReview) bReview.textContent = data.needsReview.length;
+  if (bHistory) bHistory.textContent = data.history.length;
 
   // Scanning & live progress state (persists across browser refresh)
   const activeForSelected = data.isScanning && data.activeScan?.issueDate === currentDate;
-  scanNowBtn.disabled = activeForSelected;
-  scanNowBtn.textContent = activeForSelected ? 'Scanning…' : 'Scan now';
+  if (scanNowBtn) {
+    scanNowBtn.disabled = activeForSelected;
+    scanNowBtn.textContent = activeForSelected ? 'Scanning…' : 'Scan now';
+  }
 
   if (data.isScanning && data.activeScan?.scanId) {
     renderProgressPanel({
@@ -537,27 +562,31 @@ async function loadDashboard(date) {
       status: data.scanStatus.status,
       progress: data.scanStatus.progress,
     });
-  } else {
+  } else if (progressPanel) {
     progressPanel.hidden = true;
   }
 
   // Today's mentions
   const emptyEl = document.getElementById('today-empty-state');
   const todayList = document.getElementById('today-mentions-list');
-  if (data.todayMentions.length === 0 && data.emptyState) {
-    const cls = data.emptyState.kind === 'partial' ? 'empty-box partial' : 'empty-box';
-    emptyEl.innerHTML = `<div class="${cls}"><h3>${esc(data.emptyState.title)}</h3><p>${esc(data.emptyState.detail)}</p></div>`;
-    todayList.innerHTML = '';
-  } else {
-    emptyEl.innerHTML = '';
-    todayList.innerHTML = data.todayMentions.map((m) => renderMentionCard(m)).join('');
+  if (emptyEl && todayList) {
+    if (data.todayMentions.length === 0 && data.emptyState) {
+      const cls = data.emptyState.kind === 'partial' ? 'empty-box partial' : 'empty-box';
+      emptyEl.innerHTML = `<div class="${cls}"><h3>${esc(data.emptyState.title)}</h3><p>${esc(data.emptyState.detail)}</p></div>`;
+      todayList.innerHTML = '';
+    } else {
+      emptyEl.innerHTML = '';
+      todayList.innerHTML = data.todayMentions.map((m) => renderMentionCard(m)).join('');
+    }
   }
 
   // Needs Review
   const reviewList = document.getElementById('review-list');
-  reviewList.innerHTML = data.needsReview.length
-    ? data.needsReview.map((m) => renderMentionCard(m, { showReviewButtons: true })).join('')
-    : '<div class="empty-box"><p>No items in the review queue.</p></div>';
+  if (reviewList) {
+    reviewList.innerHTML = data.needsReview.length
+      ? data.needsReview.map((m) => renderMentionCard(m, { showReviewButtons: true })).join('')
+      : '<div class="empty-box"><p>No items in the review queue.</p></div>';
+  }
 
   // History table & Exclusive Scan Results
   allHistoryItems = data.history || [];
@@ -610,18 +639,19 @@ async function loadDashboard(date) {
 
   // Source status
   const srcList = document.getElementById('source-status-list');
-  if (data.scanStatus?.sources?.length) {
-    srcList.innerHTML = data.scanStatus.sources
-      .map((s) => {
-        const pill =
-          s.status === 'ok' ? 'pill-ok' : s.status === 'access_required' || s.status === 'partial' ? 'pill-warn' : 'pill-err';
-        const idsText = (s.pageIds || []).map((p) => `${p.pageId} (${p.pageLabel})`).join(', ');
-        const matchedPub = (data.publications || []).find((p) => p.publisher === s.publisher);
-        const signInBtn =
-          s.status === 'access_required' && matchedPub
-            ? `<div class="pub-actions"><button type="button" class="btn btn-primary btn-sm" data-pub-action="login" data-pub-id="${matchedPub.id}">Sign in to ${esc(s.publisher)}</button><button type="button" class="btn btn-secondary btn-sm" data-pub-action="check" data-pub-id="${matchedPub.id}">Check connection</button></div>`
-            : '';
-        return `
+  if (srcList) {
+    if (data.scanStatus?.sources?.length) {
+      srcList.innerHTML = data.scanStatus.sources
+        .map((s) => {
+          const pill =
+            s.status === 'ok' ? 'pill-ok' : s.status === 'access_required' || s.status === 'partial' ? 'pill-warn' : 'pill-err';
+          const idsText = (s.pageIds || []).map((p) => `${p.pageId} (${p.pageLabel})`).join(', ');
+          const matchedPub = (data.publications || []).find((p) => p.publisher === s.publisher);
+          const signInBtn =
+            s.status === 'access_required' && matchedPub
+              ? `<div class="pub-actions"><button type="button" class="btn btn-primary btn-sm" data-pub-action="login" data-pub-id="${matchedPub.id}">Sign in to ${esc(s.publisher)}</button><button type="button" class="btn btn-secondary btn-sm" data-pub-action="check" data-pub-id="${matchedPub.id}">Check connection</button></div>`
+              : '';
+          return `
         <div class="source-card">
           <div class="source-card-head">
             <strong>${esc(s.publisher)} — ${esc(s.edition)}</strong>
@@ -634,10 +664,11 @@ async function loadDashboard(date) {
           ${signInBtn}
         </div>
       `;
-      })
-      .join('');
-  } else {
-    srcList.innerHTML = `<div class="empty-box"><p>No scan run recorded for ${esc(currentDate)} yet.</p></div>`;
+        })
+        .join('');
+    } else {
+      srcList.innerHTML = `<div class="empty-box"><p>No scan run recorded for ${esc(currentDate)} yet.</p></div>`;
+    }
   }
 
   // Publications tab
@@ -647,18 +678,20 @@ async function loadDashboard(date) {
 
   // Recent scans
   const recentEl = document.getElementById('recent-scans-list');
-  recentEl.innerHTML = data.recentScans.length
-    ? data.recentScans
-      .map(
-        (r) => `
+  if (recentEl) {
+    recentEl.innerHTML = data.recentScans.length
+      ? data.recentScans
+        .map(
+          (r) => `
       <div class="recent-scan-row">
         <span><strong>${esc(r.issue_date)}</strong> (${esc(r.trigger_type)})</span>
         <span>${esc(r.status)} · ${r.summary?.totalScanned ?? 0}/${r.summary?.totalDiscovered ?? 0} pages</span>
       </div>
     `
-      )
-      .join('')
-    : '<p>No scan history yet.</p>';
+        )
+        .join('')
+      : '<p>No scan history yet.</p>';
+  }
 
   // Daily digest
   const digestEl = document.getElementById('digest-markdown');
@@ -1084,7 +1117,7 @@ stopScanDialog?.addEventListener('close', async () => {
   }
 });
 
-uploadForm.addEventListener('submit', async (e) => {
+uploadForm?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const submitBtn = document.getElementById('upload-submit-btn');
   submitBtn.disabled = true;
@@ -1392,9 +1425,17 @@ function switchHistorySubtab(which) {
   if (ePanel) ePanel.hidden = !isEx;
 }
 
-document.getElementById('hist-tab-mentions')?.addEventListener('click', () => switchHistorySubtab('mentions'));
+document.getElementById('hist-tab-mentions')?.addEventListener('click', () => {
+  switchHistorySubtab('mentions');
+  if (currentPage === 'history' && window.location.hash !== '#mentions') {
+    history.replaceState(null, '', '#mentions');
+  }
+});
 document.getElementById('hist-tab-exclusive')?.addEventListener('click', () => {
   switchHistorySubtab('exclusive');
+  if (currentPage === 'history' && window.location.hash !== '#exclusive') {
+    history.replaceState(null, '', '#exclusive');
+  }
   loadDashboard(currentDate);
 });
 

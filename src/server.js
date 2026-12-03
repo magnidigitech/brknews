@@ -240,6 +240,14 @@ if (AUTH_ENABLED) {
 app.use('/uploads', express.static(UPLOAD_DIR));
 app.use(express.static(path.resolve(process.cwd(), 'public')));
 
+app.get('/review', (req, res) => {
+  res.sendFile(path.resolve(process.cwd(), 'public', 'review.html'));
+});
+
+app.get('/history', (req, res) => {
+  res.sendFile(path.resolve(process.cwd(), 'public', 'history.html'));
+});
+
 function publisherCacheDir(publisher) {
   const p = (publisher || '').toLowerCase();
   if (p.includes('eenadu')) return 'eenadu';

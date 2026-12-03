@@ -449,7 +449,157 @@ function computeCropBox(words, hits, pageW, pageH) {
   const w = Math.min(pageW - x, Math.round(maxX - minX + padX * 2));
   const h = Math.min(pageH - y, Math.round(clampedMaxY - y));
 
-  return { x, y, w, h, kind: 'article' };
+  return {
+    x,
+    y,
+    w,
+    h,
+    kind: 'article',
+    anchor: { minX: anchor.minX, minY: anchor.minY, maxX: anchor.maxX, maxY: anchor.maxY },
+  };
+}
+
+/**
+ * Decode an image to a 1:2 downscaled 8-bit grayscale buffer via ffmpeg for fast pixel-level boundary analysis.
+ */
+async function loadGrayscaleMap(imagePath, cropW, cropH) {
+  const scale = 2;
+  const gW = Math.max(100, Math.round(cropW / scale));
+  const gH = Math.max(100, Math.round(cropH / scale));
+  return new Promise((resolve) => {
+    execFile(
+      'ffmpeg',
+      ['-v', 'error', '-i', imagePath, '-vf', `scale=${gW}:${gH}`, '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1'],
+      { encoding: 'buffer', maxBuffer: 25 * 1024 * 1024, timeout: 15000 },
+      (err, stdout) => {
+        if (err || !stdout || stdout.length < gW * gH) return resolve(null);
+        resolve({ buf: stdout, gW, gH, scaleX: cropW / gW, scaleY: cropH / gH });
+      }
+    );
+  });
+}
+
+/**
+ * Refine a candidate crop rectangle using actual image pixels:
+ * 1. Detect an enclosing rectangular article border box (e.g. Eenadu boxed stories).
+ * 2. Clamp top/bottom boundaries at horizontal dividing rules so adjacent stories are excluded.
+ */
+async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, sy, sw, sh, anchor }) {
+  const gray = await loadGrayscaleMap(cropSourcePath, cropW, cropH);
+  if (!gray || !anchor) return { sx, sy, sw, sh };
+
+  const { buf, gW, gH, scaleX, scaleY } = gray;
+  const ax1 = Math.max(0, Math.min(gW - 1, Math.round(anchor.minX / scaleX)));
+  const ay1 = Math.max(0, Math.min(gH - 1, Math.round(anchor.minY / scaleY)));
+  const ax2 = Math.max(ax1 + 1, Math.min(gW - 1, Math.round(anchor.maxX / scaleX)));
+  const ay2 = Math.max(ay1 + 1, Math.min(gH - 1, Math.round(anchor.maxY / scaleY)));
+
+  const rowDarkFrac = (y, xStart, xEnd, thresh = 175) => {
+    if (y < 0 || y >= gH || xEnd <= xStart) return 0;
+    let dark = 0;
+    const rowOff = y * gW;
+    for (let x = xStart; x <= xEnd; x++) {
+      if (buf[rowOff + x] < thresh) dark++;
+    }
+    return dark / (xEnd - xStart + 1);
+  };
+
+  const colDarkFrac = (x, yStart, yEnd, thresh = 175) => {
+    if (x < 0 || x >= gW || yEnd <= yStart) return 0;
+    let dark = 0;
+    for (let y = yStart; y <= yEnd; y++) {
+      if (buf[y * gW + x] < thresh) dark++;
+    }
+    return dark / (yEnd - yStart + 1);
+  };
+
+  const isHorizontalRule = (y, xStart, xEnd) => {
+    if (y < 4 || y >= gH - 4) return false;
+    const f = rowDarkFrac(y, xStart, xEnd, 175);
+    if (f < 0.58) return false;
+    // A real dividing rule is thin (light rows just 2-3px above AND below), never bold headline text
+    const aboveLight = rowDarkFrac(y - 3, xStart, xEnd, 195) < 0.32;
+    const belowLight = rowDarkFrac(y + 3, xStart, xEnd, 195) < 0.32;
+    return aboveLight && belowLight;
+  };
+
+  // 1. Check for an enclosing article box border around the anchor
+  const scanY1 = Math.max(0, ay1 - 25);
+  const scanY2 = Math.min(gH - 1, ay2 + 25);
+  let boxLeft = -1;
+  for (let x = ax1 - 4; x >= Math.max(2, ax1 - Math.round(gW * 0.45)); x--) {
+    if (colDarkFrac(x, scanY1, scanY2, 175) >= 0.72 && colDarkFrac(x - 3, scanY1, scanY2, 200) < 0.35) {
+      boxLeft = x;
+      break;
+    }
+  }
+  let boxRight = -1;
+  if (boxLeft !== -1) {
+    for (let x = ax2 + 4; x <= Math.min(gW - 3, boxLeft + Math.round(gW * 0.88)); x++) {
+      if (colDarkFrac(x, scanY1, scanY2, 175) >= 0.72 && colDarkFrac(x + 3, scanY1, scanY2, 200) < 0.35) {
+        boxRight = x;
+        break;
+      }
+    }
+  }
+
+  if (boxLeft !== -1 && boxRight !== -1 && boxRight - boxLeft >= 130) {
+    const innerX1 = boxLeft + 12;
+    const innerX2 = boxRight - 12;
+    let boxTop = -1;
+    for (let y = ay1 - 4; y >= Math.max(2, ay1 - Math.round(gH * 0.52)); y--) {
+      if (isHorizontalRule(y, innerX1, innerX2) && rowDarkFrac(y, innerX1, innerX2, 175) >= 0.68) {
+        boxTop = y;
+        break;
+      }
+    }
+    let boxBottom = -1;
+    for (let y = ay2 + 4; y <= Math.min(gH - 3, ay2 + Math.round(gH * 0.52)); y++) {
+      if (isHorizontalRule(y, innerX1, innerX2) && rowDarkFrac(y, innerX1, innerX2, 175) >= 0.68) {
+        boxBottom = y;
+        break;
+      }
+    }
+    if (boxTop !== -1 && boxBottom !== -1 && boxBottom - boxTop >= 80 && boxBottom - boxTop <= gH * 0.75) {
+      const pad = 6;
+      const rx = Math.max(0, Math.round(boxLeft * scaleX) - pad);
+      const ry = Math.max(0, Math.round(boxTop * scaleY) - pad);
+      const rx2 = Math.min(cropW, Math.round(boxRight * scaleX) + pad);
+      const ry2 = Math.min(cropH, Math.round(boxBottom * scaleY) + pad);
+      return { sx: rx, sy: ry, sw: rx2 - rx, sh: ry2 - ry, boxDetected: true };
+    }
+  }
+
+  // 2. Unboxed article: clamp top & bottom at horizontal dividing rules
+  let gx1 = Math.max(0, Math.round(sx / scaleX));
+  let gy1 = Math.max(0, Math.round(sy / scaleY));
+  let gx2 = Math.min(gW - 1, Math.round((sx + sw) / scaleX));
+  let gy2 = Math.min(gH - 1, Math.round((sy + sh) / scaleY));
+
+  const ruleX1 = Math.max(gx1 + 4, ax1 + 4);
+  const ruleX2 = Math.min(gx2 - 4, ax2 - 4);
+  if (ruleX2 - ruleX1 >= 40) {
+    // Scan upward from anchor top to gy1: stop at nearest horizontal rule above the headline/story
+    for (let y = ay1 - 4; y >= gy1; y--) {
+      if (isHorizontalRule(y, ruleX1, ruleX2)) {
+        gy1 = Math.max(gy1, y + 3);
+        break;
+      }
+    }
+    // Scan downward from anchor bottom to gy2: stop at nearest horizontal rule below
+    for (let y = ay2 + 4; y <= gy2; y++) {
+      if (isHorizontalRule(y, ruleX1, ruleX2)) {
+        gy2 = Math.min(gy2, y - 3);
+        break;
+      }
+    }
+  }
+
+  const nx = Math.max(0, Math.round(gx1 * scaleX));
+  const ny = Math.max(0, Math.round(gy1 * scaleY));
+  const nw = Math.min(cropW - nx, Math.max(80, Math.round((gx2 - gx1) * scaleX)));
+  const nh = Math.min(cropH - ny, Math.max(40, Math.round((gy2 - gy1) * scaleY)));
+  return { sx: nx, sy: ny, sw: nw, sh: nh, boxDetected: false };
 }
 
 /**
@@ -678,10 +828,35 @@ export async function generateMentionClipping({
   // Scale OCR coordinates to the composite crop image dimensions
   const scaleX = cropDims.width / ocrDims.width;
   const scaleY = cropDims.height / ocrDims.height;
-  const sx = Math.max(0, Math.round(box.x * scaleX));
-  const sy = Math.max(0, Math.round(box.y * scaleY));
-  const sw = Math.min(cropDims.width - sx, Math.round(box.w * scaleX));
-  const sh = Math.min(cropDims.height - sy, Math.round(box.h * scaleY));
+  let sx = Math.max(0, Math.round(box.x * scaleX));
+  let sy = Math.max(0, Math.round(box.y * scaleY));
+  let sw = Math.min(cropDims.width - sx, Math.round(box.w * scaleX));
+  let sh = Math.min(cropDims.height - sy, Math.round(box.h * scaleY));
+
+  const scaledAnchor = box.anchor
+    ? {
+        minX: box.anchor.minX * scaleX,
+        minY: box.anchor.minY * scaleY,
+        maxX: box.anchor.maxX * scaleX,
+        maxY: box.anchor.maxY * scaleY,
+      }
+    : null;
+
+  const refined = await refineCropWithPixelAnalysis({
+    cropSourcePath,
+    cropW: cropDims.width,
+    cropH: cropDims.height,
+    sx,
+    sy,
+    sw,
+    sh,
+    anchor: scaledAnchor,
+  });
+  sx = refined.sx;
+  sy = refined.sy;
+  sw = refined.sw;
+  sh = refined.sh;
+  const finalKind = refined.boxDetected ? 'article' : box.kind;
 
   await execFileAsync(
     'ffmpeg',
@@ -694,7 +869,7 @@ export async function generateMentionClipping({
 
   return {
     clippingPath: relPath,
-    clippingKind: box.kind,
+    clippingKind: finalKind,
     clippingReason: null,
     clippingHash: hash,
   };

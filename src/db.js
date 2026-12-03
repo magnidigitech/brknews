@@ -794,3 +794,49 @@ export function recordExclusiveAutomationRun(id, { runDate, matchCount, results 
   `).run(runDate, matchCount, JSON.stringify(results), disableAfterRun ? 1 : 0, now, Number(id));
   return getExclusiveAutomationById(id);
 }
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS exclusive_scan_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    issue_date TEXT NOT NULL,
+    keywords TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'cached',
+    match_count INTEGER NOT NULL DEFAULT 0,
+    matches_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+`);
+
+export function saveExclusiveScanRun({ issueDate, keywords, mode = 'cached', matches = [] }) {
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(`
+      INSERT INTO exclusive_scan_runs (issue_date, keywords, mode, match_count, matches_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `)
+    .run(issueDate, String(keywords || ''), mode, matches.length, JSON.stringify(matches), now);
+  return info.lastInsertRowid;
+}
+
+export function listExclusiveScanRuns(limit = 30) {
+  return db
+    .prepare(`SELECT * FROM exclusive_scan_runs ORDER BY id DESC LIMIT ?`)
+    .all(Number(limit))
+    .map((r) => {
+      let matches = [];
+      try {
+        matches = JSON.parse(r.matches_json || '[]');
+      } catch {
+        matches = [];
+      }
+      return {
+        id: r.id,
+        issue_date: r.issue_date,
+        keywords: r.keywords,
+        mode: r.mode,
+        match_count: r.match_count || 0,
+        matches,
+        created_at: r.created_at,
+      };
+    });
+}

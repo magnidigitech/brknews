@@ -23,7 +23,11 @@ import {
   createExclusiveAutomation,
   setExclusiveAutomationEnabled,
   deleteExclusiveAutomation,
+  saveExclusiveScanRun,
+  listExclusiveScanRuns,
 } from './db.js';
+import { generateMentionClipping } from './clipping.js';
+import { mapWithPool } from './ocr.js';
 import { runScan, startScan, stopActiveScan, runExclusiveAutomation, scanUploadedFile, isScanRunning, getActiveScanInfo } from './scanner.js';
 import { matchExclusiveKeywords, getDefaultKeywordsSummary } from './matcher.js';
 import { importScanBundle, pushScanToRemote } from './sync.js';
@@ -437,6 +441,7 @@ app.get('/api/dashboard', (req, res) => {
     todayMentions,
     needsReview,
     history,
+    exclusiveHistory: listExclusiveScanRuns(30),
     scanStatus,
     recentScans,
     emptyState,
@@ -901,13 +906,13 @@ app.post('/api/exclusive-automations/:id/toggle', requireExclusiveToken, (req, r
   res.json({ ok: true, automation: updated });
 });
 
-app.post('/api/exclusive-automations/:id/run', requireExclusiveToken, (req, res) => {
+app.post('/api/exclusive-automations/:id/run', requireExclusiveToken, async (req, res) => {
   const existing = getExclusiveAutomationById(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Automation not found.' });
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date || '')
     ? req.body.date
     : existing.target_date || todayKolkataIso();
-  const result = runExclusiveAutomation(existing, date);
+  const result = await runExclusiveAutomation(existing, date);
   res.json({ ok: true, issueDate: date, ...result });
 });
 
@@ -918,7 +923,7 @@ app.delete('/api/exclusive-automations/:id', requireExclusiveToken, (req, res) =
   res.json({ ok: true });
 });
 
-app.post('/api/exclusive-search', (req, res) => {
+app.post('/api/exclusive-search', async (req, res) => {
   const token = req.headers['x-exclusive-token'];
   if (!verifyExclusiveToken(token)) {
     return res.status(401).json({ error: 'Exclusive Search password required.' });
@@ -938,24 +943,54 @@ app.post('/api/exclusive-search', (req, res) => {
   }
 
   const pages = getScannedPagesForDate(date);
-  const results = [];
+  const matchedPages = [];
   for (const p of pages) {
     const text = p.full_text || p.text_preview || '';
     if (!text) continue;
     const m = matchExclusiveKeywords(text, keywords);
     if (m.matched) {
-      results.push({
+      matchedPages.push({ p, m });
+    }
+  }
+  const results = await mapWithPool(matchedPages, 4, async ({ p, m }) => {
+    let clip = { clippingPath: null, clippingKind: null };
+    try {
+      clip = await generateMentionClipping({
         publisher: p.publisher,
         edition: p.edition,
-        issue_date: p.issue_date,
-        page_id: p.page_id,
-        page_label: p.page_label,
-        page_url: p.page_url,
-        matched_keyword: m.matchedKeyword,
-        headline: m.headline,
-        excerpt: m.excerpt,
+        issueDate: p.issue_date,
+        pageId: p.page_id,
+        imageUrl: p.image_url,
+        pageUrl: p.page_url,
+        customKeywords: keywords,
       });
+    } catch {
+      // Continue even if clipping fails
     }
+    const clippingUrl = clip.clippingPath ? `/api/clipping?path=${encodeURIComponent(clip.clippingPath)}` : null;
+    return {
+      publisher: p.publisher,
+      edition: p.edition,
+      issue_date: p.issue_date,
+      page_id: p.page_id,
+      page_label: p.page_label,
+      page_url: p.page_url,
+      matched_keyword: m.matchedKeyword,
+      headline: m.headline,
+      excerpt: m.excerpt,
+      clipping_path: clip.clippingPath,
+      clipping_url: clippingUrl,
+      clipping_download_url: clippingUrl ? `${clippingUrl}&download=1` : null,
+      clipping_kind: clip.clippingKind,
+    };
+  });
+  if (results.length > 0) {
+    saveExclusiveScanRun({
+      issueDate: date,
+      keywords,
+      mode: 'cached',
+      matches: results,
+    });
   }
   return res.json({ date, keywords, totalPagesSearched: pages.length, results });
 });

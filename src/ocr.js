@@ -10,7 +10,7 @@ import { getOcrCache, setOcrCache } from './db.js';
 
 const execFileAsync = promisify(execFile);
 const ocrContext = new AsyncLocalStorage();
-const MAX_OCR_WIDTH = Number(process.env.OCR_MAX_WIDTH || 1800);
+const MAX_OCR_WIDTH = Number(process.env.OCR_MAX_WIDTH || 2400);
 
 export function runWithOcrOptions(options, fn) {
   return ocrContext.run({ ...(ocrContext.getStore() || {}), ...options }, fn);
@@ -19,7 +19,7 @@ export function runWithOcrOptions(options, fn) {
 const TESSDATA_DIR =
   process.env.TESSDATA_PREFIX ||
   (fsSync.existsSync('/opt/homebrew/share/tessdata') ? '/opt/homebrew/share/tessdata' : undefined);
-export const OCR_CONFIG_VERSION = 'tel+eng-v2-fast-fallback';
+export const OCR_CONFIG_VERSION = 'tel+eng-v3-png-native';
 
 async function runTesseract(absPath, psm, lang = 'tel+eng') {
   const env = { ...process.env, OMP_THREAD_LIMIT: '1' };
@@ -42,7 +42,8 @@ async function runTesseract(absPath, psm, lang = 'tel+eng') {
 }
 
 async function prepareOcrInputImage(absPath, maxWidth = MAX_OCR_WIDTH) {
-  if (!maxWidth || maxWidth <= 0) {
+  // Never downscale or JPEG-recompress crisp .png text layers (Eenadu, AJ, Sakshi)
+  if (!maxWidth || maxWidth <= 0 || absPath.toLowerCase().endsWith('.png')) {
     return { ocrPath: absPath, cleanup: async () => {} };
   }
   const { width } = await getImageDimensions(absPath);

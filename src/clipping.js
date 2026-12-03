@@ -86,13 +86,34 @@ function parseTsv(tsv) {
   return words;
 }
 
-function findMatchedWordHits(words) {
+function findMatchedWordHits(words, customKeywords = null) {
+  const customTerms = customKeywords
+    ? (Array.isArray(customKeywords) ? customKeywords : String(customKeywords).split(','))
+        .map((t) => normalizeText(t).toLowerCase())
+        .filter(Boolean)
+    : null;
+
   const hits = [];
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     const norm = normalizeText(w.text);
     const next = i + 1 < words.length ? normalizeText(words[i + 1].text) : '';
+    const third = i + 2 < words.length ? normalizeText(words[i + 2].text) : '';
     const pair = `${norm} ${next}`;
+    const triple = `${pair} ${third}`;
+
+    if (customTerms && customTerms.length > 0) {
+      const nLow = norm.toLowerCase();
+      const pLow = pair.toLowerCase();
+      const tLow = triple.toLowerCase();
+      const matched = customTerms.some(
+        (term) => nLow.includes(term) || pLow.includes(term) || tLow.includes(term)
+      );
+      if (matched) {
+        hits.push({ word: w, nextWord: words[i + 1] || null, exact: true });
+      }
+      continue;
+    }
 
     const isExact =
       /భాష్యం\s*రామకృష్ణ/.test(pair) ||
@@ -431,9 +452,9 @@ function computeCropBox(words, hits, pageW, pageH) {
 /**
  * Locate matched words using full-page TSV, falling back to 2x3 tiled TSV with exact tile offsets.
  */
-async function locateMatchedWordsWithOffsets(ocrImagePath, pageW, pageH) {
+async function locateMatchedWordsWithOffsets(ocrImagePath, pageW, pageH, customKeywords = null) {
   let words = await runTesseractTsv(ocrImagePath, 3);
-  let hits = findMatchedWordHits(words);
+  let hits = findMatchedWordHits(words, customKeywords);
   if (hits.length > 0) return { words, hits };
 
   if (pageW >= 1200 && pageH >= 1500) {
@@ -458,7 +479,7 @@ async function locateMatchedWordsWithOffsets(ocrImagePath, pageW, pageH) {
             left: w.left + ox,
             top: w.top + oy,
           }));
-          const tileHits = findMatchedWordHits(shifted);
+          const tileHits = findMatchedWordHits(shifted, customKeywords);
           if (tileHits.length > 0) {
             return { words: shifted, hits: tileHits };
           }
@@ -554,6 +575,7 @@ export async function generateMentionClipping({
   pageUrl,
   publisherClippingUrl = null,
   status = 'ok',
+  customKeywords = null,
 }) {
   if (status === 'access_required') {
     return {
@@ -568,7 +590,10 @@ export async function generateMentionClipping({
   const outDir = path.join(CLIPPINGS_ROOT, pubSlug, issueDate);
   await fs.mkdir(outDir, { recursive: true });
   const safeEdition = (edition || 'main').replace(/[^a-z0-9_-]/gi, '_');
-  const fileName = `${safeEdition}_${pageId}.jpg`;
+  const kwSuffix = customKeywords
+    ? `_ex_${crypto.createHash('sha1').update(String(customKeywords)).digest('hex').slice(0, 6)}`
+    : '';
+  const fileName = `${safeEdition}_${pageId}${kwSuffix}.jpg`;
   const relPath = `${pubSlug}/${issueDate}/${fileName}`;
   const outPath = path.join(outDir, fileName);
 
@@ -627,7 +652,7 @@ export async function generateMentionClipping({
     };
   }
 
-  const { words, hits } = await locateMatchedWordsWithOffsets(ocrSourcePath, ocrDims.width, ocrDims.height);
+  const { words, hits } = await locateMatchedWordsWithOffsets(ocrSourcePath, ocrDims.width, ocrDims.height, customKeywords);
   if (!hits.length) {
     return {
       clippingPath: null,

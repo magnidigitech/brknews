@@ -14,6 +14,7 @@ import {
   listExclusiveAutomations,
   setExclusiveAutomationEnabled,
   recordExclusiveAutomationRun,
+  saveExclusiveScanRun,
 } from './db.js';
 import { matchMentions, matchRegions, matchExclusiveKeywords, normalizeText } from './matcher.js';
 import { runLayeredOcrOnImage, runWithOcrOptions, pdfToImages } from './ocr.js';
@@ -182,13 +183,28 @@ export function startScan(issueDate, { triggerType = 'manual', bypassCache = fal
   return { scanId, issueDate };
 }
 
-export function runExclusiveAutomation(auto, issueDate) {
+export async function runExclusiveAutomation(auto, issueDate) {
   const pages = getScannedPagesForDate(issueDate);
   const matches = [];
   for (const p of pages) {
     if (!p.full_text) continue;
     const em = matchExclusiveKeywords(p.full_text, auto.keywords);
     if (em.matched) {
+      let clip = { clippingPath: null, clippingKind: null };
+      try {
+        clip = await generateMentionClipping({
+          publisher: p.publisher,
+          edition: p.edition,
+          issueDate,
+          pageId: p.page_id,
+          imageUrl: p.image_url,
+          pageUrl: p.page_url,
+          customKeywords: auto.keywords,
+        });
+      } catch {
+        // Continue even if clipping fails
+      }
+      const clippingUrl = clip.clippingPath ? `/api/clipping?path=${encodeURIComponent(clip.clippingPath)}` : null;
       matches.push({
         publisher: p.publisher,
         edition: p.edition,
@@ -197,6 +213,10 @@ export function runExclusiveAutomation(auto, issueDate) {
         headline: em.headline || '',
         excerpt: em.excerpt || '',
         matchedTerms: em.matchedKeyword ? [em.matchedKeyword] : [],
+        clipping_path: clip.clippingPath,
+        clipping_url: clippingUrl,
+        clipping_download_url: clippingUrl ? `${clippingUrl}&download=1` : null,
+        clipping_kind: clip.clippingKind,
       });
     }
   }
@@ -213,6 +233,26 @@ export function runExclusiveAutomation(auto, issueDate) {
     results: matches,
     disableAfterRun: false,
   });
+  if (matches.length > 0) {
+    saveExclusiveScanRun({
+      issueDate,
+      keywords: auto.keywords,
+      mode: 'automation',
+      matches: matches.map((m) => ({
+        publisher: m.publisher,
+        edition: m.edition,
+        issue_date: issueDate,
+        page_label: m.pageLabel,
+        page_url: m.pageUrl,
+        matched_keyword: (m.matchedTerms || [])[0] || auto.keywords,
+        headline: m.headline,
+        excerpt: m.excerpt,
+        clipping_url: m.clipping_url,
+        clipping_download_url: m.clipping_download_url,
+        clipping_kind: m.clipping_kind,
+      })),
+    });
+  }
   return { automation: updated, scannedPagesCount: pages.length, matches, newMatches };
 }
 
@@ -226,7 +266,7 @@ async function runDueExclusiveAutomations(issueDate) {
     }
     if (auto.schedule_mode !== 'daily' && auto.target_date !== issueDate) continue;
     try {
-      const { matches, newMatches } = runExclusiveAutomation(auto, issueDate);
+      const { matches, newMatches } = await runExclusiveAutomation(auto, issueDate);
       console.log(`[Exclusive automation #${auto.id} "${auto.keywords}" ${issueDate}] ${matches.length} total, ${newMatches.length} new`);
       if (newMatches.length > 0) {
         await deliverExclusiveAutomationTelegram(auto, issueDate, newMatches).catch((err) => {
@@ -294,6 +334,23 @@ export async function runScan(
         const em = matchExclusiveKeywords(pageRes.text || '', exclusiveKeywords);
         if (em.matched) {
           exactCount++;
+          let clip = { clippingPath: null, clippingKind: null };
+          try {
+            clip = await generateMentionClipping({
+              publisher: pageRes.publisher,
+              edition: pageRes.edition,
+              issueDate: pageRes.issueDate,
+              pageId: pageRes.pageId,
+              imageUrl: pageRes.imageUrl,
+              pageUrl: pageRes.pageUrl,
+              publisherClippingUrl: pageRes.publisherClippingUrl || null,
+              status: pageRes.status,
+              customKeywords: exclusiveKeywords,
+            });
+          } catch {
+            // Continue even if clipping fails
+          }
+          const clippingUrl = clip.clippingPath ? `/api/clipping?path=${encodeURIComponent(clip.clippingPath)}` : null;
           exclusiveMatches.push({
             publisher: pageRes.publisher,
             edition: pageRes.edition,
@@ -304,6 +361,10 @@ export async function runScan(
             matched_keyword: em.matchedKeyword,
             headline: em.headline,
             excerpt: em.excerpt,
+            clipping_path: clip.clippingPath,
+            clipping_url: clippingUrl,
+            clipping_download_url: clippingUrl ? `${clippingUrl}&download=1` : null,
+            clipping_kind: clip.clippingKind,
           });
           progress.exclusiveMatches = exclusiveMatches;
           emitEvent({ type: 'mention_found', publisher: pageRes.publisher, matchType: 'exact' });
@@ -477,6 +538,14 @@ export async function runScan(
     progress.updatedAt = progress.finishedAt;
 
     finishScan({ id: scanId, status: finalStatus, summary, progress });
+    if (exclusiveKeywords && exclusiveMatches.length > 0) {
+      saveExclusiveScanRun({
+        issueDate,
+        keywords: exclusiveKeywords,
+        mode: 'live',
+        matches: exclusiveMatches,
+      });
+    }
     if (!exclusiveKeywords && !wasAborted) {
       await runDueExclusiveAutomations(issueDate);
       await generateAndDeliverDigest(issueDate);

@@ -1520,7 +1520,8 @@ dialog::backdrop {
 .spotlight-progress[hidden],
 .progress-panel[hidden],
 .spotlight-shell[hidden],
-.spotlight-lock-card[hidden] {
+.spotlight-lock-card[hidden],
+.btn[hidden] {
   display: none !important;
 }
 
@@ -1771,4 +1772,90 @@ dialog::backdrop {
   margin-top: 4px;
   padding-block: 10px;
   font-size: 1rem;
+}
+
+.history-subtabs {
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px;
+  background: #eceae4;
+  border-radius: 10px;
+  margin-bottom: 16px;
+}
+
+.history-subtab {
+  border: 0;
+  background: transparent;
+  padding: 7px 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted, #52606d);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-subtab.is-active {
+  background: #fff;
+  color: var(--ink-blue, #14365d);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.exclusive-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.exclusive-history-accordion {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.exclusive-history-summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 14px 18px;
+  background: #f8f7f4;
+  border-bottom: 1px solid transparent;
+}
+
+.exclusive-history-accordion[open] .exclusive-history-summary {
+  border-bottom-color: var(--border);
+}
+
+.exclusive-history-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.exclusive-history-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.exclusive-history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.exclusive-history-time {
+  font-size: 0.8rem;
+  color: var(--muted, #52606d);
+}
+
+.exclusive-history-body {
+  padding: 18px;
 }

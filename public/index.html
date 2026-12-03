@@ -106,37 +106,48 @@
       </section>
 
       <section role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden class="tab-panel">
-        <div class="history-filters" aria-label="Filter history">
-          <div class="history-filter-field">
-            <label for="history-from-date">From</label>
-            <input type="date" id="history-from-date">
-          </div>
-          <div class="history-filter-field">
-            <label for="history-to-date">To</label>
-            <input type="date" id="history-to-date">
-          </div>
-          <div class="history-filter-field">
-            <label for="history-paper-filter">Paper</label>
-            <select id="history-paper-filter">
-              <option value="">All papers</option>
-            </select>
-          </div>
-          <button type="button" id="history-filter-clear" class="btn btn-secondary btn-sm">Clear</button>
-          <span id="history-filter-count" class="history-filter-count"></span>
+        <div class="history-subtabs" role="tablist" aria-label="History views">
+          <button type="button" role="tab" id="hist-tab-mentions" class="history-subtab is-active" aria-selected="true" aria-controls="hist-panel-mentions">Confirmed Mentions</button>
+          <button type="button" role="tab" id="hist-tab-exclusive" class="history-subtab" aria-selected="false" aria-controls="hist-panel-exclusive">Exclusive Scan Results <span id="badge-exclusive-history" class="badge">0</span></button>
         </div>
-        <div tabindex="0" role="region" aria-labelledby="history-caption" class="table-wrapper">
-          <table id="history-table">
-            <caption id="history-caption">Confirmed mentions across all scanned Guntur e-paper issues</caption>
-            <thead>
-              <tr>
-                <th>Issue Date</th>
-                <th>Newspaper &amp; Edition</th>
-                <th>Headline &amp; Excerpt</th>
-                <th>Clipping &amp; Sources</th>
-              </tr>
-            </thead>
-            <tbody id="history-tbody"></tbody>
-          </table>
+
+        <div id="hist-panel-mentions">
+          <div class="history-filters" aria-label="Filter history">
+            <div class="history-filter-field">
+              <label for="history-from-date">From</label>
+              <input type="date" id="history-from-date">
+            </div>
+            <div class="history-filter-field">
+              <label for="history-to-date">To</label>
+              <input type="date" id="history-to-date">
+            </div>
+            <div class="history-filter-field">
+              <label for="history-paper-filter">Paper</label>
+              <select id="history-paper-filter">
+                <option value="">All papers</option>
+              </select>
+            </div>
+            <button type="button" id="history-filter-clear" class="btn btn-secondary btn-sm">Clear</button>
+            <span id="history-filter-count" class="history-filter-count"></span>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="history-caption" class="table-wrapper">
+            <table id="history-table">
+              <caption id="history-caption">Confirmed mentions across all scanned Guntur e-paper issues</caption>
+              <thead>
+                <tr>
+                  <th>Issue Date</th>
+                  <th>Newspaper &amp; Edition</th>
+                  <th>Headline &amp; Excerpt</th>
+                  <th>Clipping &amp; Sources</th>
+                </tr>
+              </thead>
+              <tbody id="history-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="hist-panel-exclusive" hidden>
+          <div id="history-exclusive-list" class="exclusive-history-list"></div>
         </div>
       </section>
 

@@ -36,8 +36,8 @@ function setBanner(msg, show = true) {
 }
 
 // Accessible tab switching
-const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+const tabs = Array.from(document.querySelectorAll('.subnav [role="tab"]'));
+const panels = Array.from(document.querySelectorAll('main [role="tabpanel"]'));
 
 function activateTab(tab, { persist = true } = {}) {
   for (const t of tabs) {
@@ -545,10 +545,11 @@ async function loadDashboard(date) {
     ? data.needsReview.map((m) => renderMentionCard(m, { showReviewButtons: true })).join('')
     : '<div class="empty-box"><p>No items in the review queue.</p></div>';
 
-  // History table
+  // History table & Exclusive Scan Results
   allHistoryItems = data.history || [];
   populateHistoryPaperFilter(allHistoryItems, data.publications || []);
   renderHistoryTable();
+  renderExclusiveHistory(data.exclusiveHistory || []);
 
   // E-Papers Today
   const epapers = data.epapersToday || [];
@@ -1252,9 +1253,12 @@ async function loadKeywordsDefaults() {
 function renderExclusiveResults(results, keywords) {
   const container = document.getElementById('exclusive-search-results');
   if (!container) return;
+  container.innerHTML = renderExclusiveResultCards(results, keywords);
+}
+
+function renderExclusiveResultCards(results, keywords) {
   if (!results || results.length === 0) {
-    container.innerHTML = '<div class="empty-box"><p>No pages matched those exclusive keywords.</p></div>';
-    return;
+    return '<div class="empty-box"><p>No pages matched those exclusive keywords.</p></div>';
   }
   const terms = String(keywords || '').split(',').map((t) => t.trim()).filter(Boolean);
   const hl = (txt) => {
@@ -1266,26 +1270,155 @@ function renderExclusiveResults(results, keywords) {
     }
     return out;
   };
-  container.innerHTML = results
-    .map((r) => `
-      <article class="mention-card">
-        <div class="mention-meta">
-          <span class="mention-publisher">${esc(r.publisher)}</span>
-          <span class="pill pill-ok">${esc(r.matched_keyword)}</span>
-        </div>
-        ${r.headline ? `<h3 class="mention-headline">${esc(r.headline)}</h3>` : ''}
-        <div class="excerpt-wrap">
-          <p class="mention-excerpt">${hl(r.excerpt)}</p>
-        </div>
-        <div class="source-links-list">
-          <div class="source-link-row">
-            <a class="source-link-primary" href="${esc(r.page_url)}" target="_blank" rel="noopener noreferrer">${esc(formatSourceLinkLabel(r))} · Open original page ${EXT_ICON}</a>
+  return results
+    .map((r) => {
+      const clipHtml = r.clipping_url
+        ? `
+          <div class="clippings-strip">
+            <div class="clipping-item">
+              <button
+                type="button"
+                class="clipping-preview-btn"
+                data-clipping-url="${esc(r.clipping_url)}"
+                data-clipping-download="${esc(r.clipping_download_url || `${r.clipping_url}&download=1`)}"
+                data-publisher="${esc(r.publisher)}"
+                data-edition="${esc(r.edition || '')}"
+                data-page-label="${esc(r.page_label || r.pageLabel || r.page_id || '')}"
+                data-page-url="${esc(r.page_url || r.pageUrl || '')}"
+                data-clipping-kind="${esc(r.clipping_kind || 'article')}"
+              >
+                <img src="${esc(r.clipping_url)}" alt="${esc(r.publisher)} clipping" loading="lazy">
+                <span class="clipping-caption">
+                  <span>${esc(formatSourceLinkLabel(r))}</span>
+                  <span class="clipping-kind-pill">${r.clipping_kind === 'mention_crop' ? 'Mention crop' : 'Article clipping'}</span>
+                </span>
+              </button>
+            </div>
           </div>
-        </div>
-      </article>
-    `)
+        `
+        : '';
+      return `
+        <article class="mention-card">
+          <div class="mention-meta">
+            <span class="mention-publisher pub-title-with-logo">${renderPublisherLogo(r.publisher, 'sm')}<span>${esc(r.publisher)}</span></span>
+            <span class="pill pill-ok">${esc(r.matched_keyword || terms[0] || '')}</span>
+          </div>
+          ${r.headline ? `<h3 class="mention-headline">${esc(r.headline)}</h3>` : ''}
+          ${clipHtml}
+          <div class="excerpt-wrap">
+            <p class="mention-excerpt">${hl(r.excerpt)}</p>
+          </div>
+          <div class="source-links-list">
+            <div class="source-link-row">
+              <a class="source-link-primary" href="${esc(r.page_url || r.pageUrl || '#')}" target="_blank" rel="noopener noreferrer">${esc(formatSourceLinkLabel(r))} · Open original page ${EXT_ICON}</a>
+            </div>
+          </div>
+        </article>
+      `;
+    })
     .join('');
 }
+
+function renderExclusiveHistory(runs) {
+  const badge = document.getElementById('badge-exclusive-history');
+  if (badge) badge.textContent = (runs || []).length;
+  const listEl = document.getElementById('history-exclusive-list');
+  if (!listEl) return;
+  if (!runs || runs.length === 0) {
+    listEl.innerHTML = '<div class="empty-box"><p>No exclusive scan results saved yet. Run an Exclusive Search or Scheduled Automation to see results here.</p></div>';
+    return;
+  }
+  listEl.innerHTML = runs
+    .map((run, idx) => {
+      const kwChips = String(run.keywords || '')
+        .split(',')
+        .map((k) => k.trim())
+        .filter(Boolean)
+        .map((k) => `<span class="spotlight-term-pill">${esc(k)}</span>`)
+        .join('');
+      const modeLabel = run.mode === 'live' ? 'Live Scan' : run.mode === 'automation' ? 'Scheduled Auto' : 'Scanned Cache';
+      const when = run.created_at ? new Date(run.created_at).toLocaleString() : '';
+      return `
+        <details class="exclusive-history-accordion" ${idx === 0 ? 'open' : ''}>
+          <summary class="exclusive-history-summary">
+            <div class="exclusive-history-top">
+              <div class="exclusive-history-keywords">${kwChips}</div>
+              <div class="exclusive-history-meta">
+                <span class="pill">${esc(run.issue_date)}</span>
+                <span class="pill">${esc(modeLabel)}</span>
+                <span class="pill pill-ok">${run.match_count} match${run.match_count === 1 ? '' : 'es'}</span>
+                ${when ? `<span class="exclusive-history-time">${esc(when)}</span>` : ''}
+              </div>
+            </div>
+          </summary>
+          <div class="exclusive-history-body cards-grid">
+            ${renderExclusiveResultCards(run.matches || [], run.keywords)}
+          </div>
+        </details>
+      `;
+    })
+    .join('');
+}
+
+function switchHistorySubtab(which) {
+  const mTab = document.getElementById('hist-tab-mentions');
+  const eTab = document.getElementById('hist-tab-exclusive');
+  const mPanel = document.getElementById('hist-panel-mentions');
+  const ePanel = document.getElementById('hist-panel-exclusive');
+  const isEx = which === 'exclusive';
+  if (mTab) {
+    mTab.classList.toggle('is-active', !isEx);
+    mTab.setAttribute('aria-selected', String(!isEx));
+  }
+  if (eTab) {
+    eTab.classList.toggle('is-active', isEx);
+    eTab.setAttribute('aria-selected', String(isEx));
+  }
+  if (mPanel) mPanel.hidden = isEx;
+  if (ePanel) ePanel.hidden = !isEx;
+}
+
+document.getElementById('hist-tab-mentions')?.addEventListener('click', () => switchHistorySubtab('mentions'));
+document.getElementById('hist-tab-exclusive')?.addEventListener('click', () => {
+  switchHistorySubtab('exclusive');
+  loadDashboard(currentDate);
+});
+
+function openClippingModalFromBtn(clipBtn) {
+  const modal = document.getElementById('clipping-modal');
+  const imgEl = document.getElementById('clipping-modal-img');
+  const titleEl = document.getElementById('clipping-modal-title');
+  const subEl = document.getElementById('clipping-modal-sub');
+  const dlEl = document.getElementById('clipping-modal-download');
+  const origEl = document.getElementById('clipping-modal-original');
+  if (imgEl) {
+    imgEl.src = clipBtn.dataset.clippingUrl;
+    imgEl.alt = `${clipBtn.dataset.publisher || 'Newspaper'} clipping`;
+  }
+  if (titleEl) {
+    titleEl.textContent = clipBtn.dataset.clippingKind === 'mention_crop'
+      ? `${clipBtn.dataset.publisher} — Mention crop`
+      : `${clipBtn.dataset.publisher} clipping`;
+  }
+  if (subEl) {
+    subEl.textContent = [clipBtn.dataset.edition, clipBtn.dataset.pageLabel].filter(Boolean).join(' · ');
+  }
+  if (dlEl) dlEl.href = clipBtn.dataset.clippingDownload || clipBtn.dataset.clippingUrl;
+  if (origEl) {
+    origEl.href = clipBtn.dataset.pageUrl || '#';
+    origEl.hidden = !clipBtn.dataset.pageUrl;
+  }
+  modal?.showModal();
+}
+
+document.getElementById('exclusive-search-results')?.addEventListener('click', (e) => {
+  const clipBtn = e.target.closest('[data-clipping-url]');
+  if (clipBtn) openClippingModalFromBtn(clipBtn);
+});
+document.getElementById('history-exclusive-list')?.addEventListener('click', (e) => {
+  const clipBtn = e.target.closest('[data-clipping-url]');
+  if (clipBtn) openClippingModalFromBtn(clipBtn);
+});
 
 function syncExclusiveLockUI() {
   const token = sessionStorage.getItem('exclusive_search_token') || '';
@@ -1475,6 +1608,9 @@ document.getElementById('exclusive-automations-list')?.addEventListener('click',
       headline: r.headline,
       excerpt: r.excerpt,
       matched_keyword: (r.matchedTerms || [])[0] || auto.keywords,
+      clipping_url: r.clipping_url || null,
+      clipping_download_url: r.clipping_download_url || null,
+      clipping_kind: r.clipping_kind || null,
     }));
     renderExclusiveResults(mapped, auto.keywords);
     document.getElementById('exclusive-search-results')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1532,8 +1668,12 @@ document.getElementById('exclusive-automations-list')?.addEventListener('click',
         headline: r.headline,
         excerpt: r.excerpt,
         matched_keyword: (r.matchedTerms || [])[0] || '',
+        clipping_url: r.clipping_url || null,
+        clipping_download_url: r.clipping_download_url || null,
+        clipping_kind: r.clipping_kind || null,
       }));
       renderExclusiveResults(mapped, data.automation?.keywords || '');
+      loadDashboard(currentDate);
     }
     await loadExclusiveAutomations();
   } finally {
@@ -1632,6 +1772,7 @@ document.getElementById('exclusive-search-form')?.addEventListener('submit', asy
       ? `No scanned pages stored for ${data.date} yet. Click "Live Scan" to scan directly.`
       : `Searched ${data.totalPagesSearched} scanned page(s) for ${data.date} — ${data.results.length} match(es).`;
     renderExclusiveResults(data.results, keywords);
+    loadDashboard(currentDate);
   } catch (err) {
     statusEl.textContent = `Error: ${err.message}`;
   }

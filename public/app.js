@@ -36,8 +36,8 @@ function setBanner(msg, show = true) {
 }
 
 // Accessible tab switching
-const tabs = Array.from(document.querySelectorAll('.subnav [role="tab"]'));
-const panels = Array.from(document.querySelectorAll('main [role="tabpanel"]'));
+const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
 
 function activateTab(tab, { persist = true } = {}) {
   for (const t of tabs) {
@@ -54,7 +54,7 @@ function activateTab(tab, { persist = true } = {}) {
   if (persist && tab?.id) {
     try {
       sessionStorage.setItem('epaper_active_tab', tab.id);
-    } catch {}
+    } catch { }
     if (window.location.hash !== `#${tab.id}`) {
       history.replaceState(null, '', `#${tab.id}`);
     }
@@ -83,7 +83,7 @@ for (const tab of tabs) {
   if (!savedId) {
     try {
       savedId = sessionStorage.getItem('epaper_active_tab') || '';
-    } catch {}
+    } catch { }
   }
   const initialTab = tabs.find((t) => t.id === savedId);
   if (initialTab) {
@@ -168,22 +168,22 @@ function renderMentionCard(m, { showReviewButtons = false } = {}) {
   const clippings = (m.clippings && m.clippings.length)
     ? m.clippings
     : (m.clipping_url
-        ? [{
-            clipping_url: m.clipping_url,
-            clipping_download_url: m.clipping_download_url || `${m.clipping_url}&download=1`,
-            clipping_kind: m.clipping_kind || 'article',
-            page_url: sources[0]?.page_url || m.page_url,
-            label: formatSourceLinkLabel(sources[0] || m),
-          }]
-        : []);
+      ? [{
+        clipping_url: m.clipping_url,
+        clipping_download_url: m.clipping_download_url || `${m.clipping_url}&download=1`,
+        clipping_kind: m.clipping_kind || 'article',
+        page_url: sources[0]?.page_url || m.page_url,
+        label: formatSourceLinkLabel(sources[0] || m),
+      }]
+      : []);
 
   const clippingsHtml = clippings.length
     ? `
       <div class="clippings-strip">
         ${clippings
-          .map((c) => {
-            const isMentionCrop = c.clipping_kind === 'mention_crop';
-            return `
+      .map((c) => {
+        const isMentionCrop = c.clipping_kind === 'mention_crop';
+        return `
               <div class="clipping-item">
                 <button
                   type="button"
@@ -204,13 +204,13 @@ function renderMentionCard(m, { showReviewButtons = false } = {}) {
                 </button>
               </div>
             `;
-          })
-          .join('')}
+      })
+      .join('')}
       </div>
     `
     : (m.clipping_unavailable_reasons && m.clipping_unavailable_reasons.length
-        ? `<p class="clipping-unavailable">${esc(m.clipping_unavailable_reasons[0])}</p>`
-        : (m.clipping_reason ? `<p class="clipping-unavailable">${esc(m.clipping_reason)}</p>` : ''));
+      ? `<p class="clipping-unavailable">${esc(m.clipping_unavailable_reasons[0])}</p>`
+      : (m.clipping_reason ? `<p class="clipping-unavailable">${esc(m.clipping_reason)}</p>` : ''));
 
   const sourceRows = sources
     .map((s) => {
@@ -516,6 +516,9 @@ async function loadDashboard(date) {
     if (!pollTimer || activeScanId !== data.activeScan.scanId) {
       startScanPolling(data.activeScan.scanId);
     }
+    if (data.activeScan.triggerType === 'exclusive' && activeExclusiveScanId !== data.activeScan.scanId) {
+      startExclusiveScanPolling(data.activeScan.scanId, data.activeScan.exclusiveKeywords || '');
+    }
   } else if (data.scanStatus?.progress) {
     renderProgressPanel({
       scanId: data.scanStatus.id,
@@ -635,15 +638,15 @@ async function loadDashboard(date) {
   const recentEl = document.getElementById('recent-scans-list');
   recentEl.innerHTML = data.recentScans.length
     ? data.recentScans
-        .map(
-          (r) => `
+      .map(
+        (r) => `
       <div class="recent-scan-row">
         <span><strong>${esc(r.issue_date)}</strong> (${esc(r.trigger_type)})</span>
         <span>${esc(r.status)} · ${r.summary?.totalScanned ?? 0}/${r.summary?.totalDiscovered ?? 0} pages</span>
       </div>
     `
-        )
-        .join('')
+      )
+      .join('')
     : '<p>No scan history yet.</p>';
 
   // Daily digest
@@ -1132,27 +1135,27 @@ function renderHistoryTable() {
 
   tbody.innerHTML = filtered.length
     ? filtered
-        .map((m) => {
-          const sources = (m.sources && m.sources.length) ? m.sources : [{
-            edition: m.edition,
-            page_id: m.page_id,
-            page_label: m.page_label,
-            page_url: m.page_url,
-            cached_image_url: m.cached_image_url,
-            article_url: m.article_url,
-          }];
-          const edBadges = sources
-            .map((s) => `<span class="history-edition-pill">${esc(formatSourceLinkLabel(s))}</span>`)
-            .join('');
-          const firstClip = (m.clippings && m.clippings[0]) || (m.clipping_url ? {
-            clipping_url: m.clipping_url,
-            clipping_download_url: m.clipping_download_url || `${m.clipping_url}&download=1`,
-            clipping_kind: m.clipping_kind || 'article',
-            page_url: sources[0]?.page_url || m.page_url,
-            label: formatSourceLinkLabel(sources[0] || m),
-          } : null);
-          const clipBtnHtml = firstClip
-            ? `<button type="button" class="history-clip-btn"
+      .map((m) => {
+        const sources = (m.sources && m.sources.length) ? m.sources : [{
+          edition: m.edition,
+          page_id: m.page_id,
+          page_label: m.page_label,
+          page_url: m.page_url,
+          cached_image_url: m.cached_image_url,
+          article_url: m.article_url,
+        }];
+        const edBadges = sources
+          .map((s) => `<span class="history-edition-pill">${esc(formatSourceLinkLabel(s))}</span>`)
+          .join('');
+        const firstClip = (m.clippings && m.clippings[0]) || (m.clipping_url ? {
+          clipping_url: m.clipping_url,
+          clipping_download_url: m.clipping_download_url || `${m.clipping_url}&download=1`,
+          clipping_kind: m.clipping_kind || 'article',
+          page_url: sources[0]?.page_url || m.page_url,
+          label: formatSourceLinkLabel(sources[0] || m),
+        } : null);
+        const clipBtnHtml = firstClip
+          ? `<button type="button" class="history-clip-btn"
                 data-clipping-url="${esc(firstClip.clipping_url)}"
                 data-clipping-download="${esc(firstClip.clipping_download_url)}"
                 data-clipping-label="${esc(firstClip.label)}"
@@ -1162,21 +1165,21 @@ function renderHistoryTable() {
                 <img src="${esc(firstClip.clipping_url)}" alt="${esc(m.publisher)} clipping" loading="lazy">
                 <span>View clipping</span>
               </button>`
-            : '';
-          const linksHtml = sources
-            .map((s) => {
-              const lbl = formatSourceLinkLabel(s);
-              return `
+          : '';
+        const linksHtml = sources
+          .map((s) => {
+            const lbl = formatSourceLinkLabel(s);
+            return `
                 <div class="history-source-row">
                   <a class="source-link-primary" href="${esc(s.page_url)}" target="_blank" rel="noopener noreferrer">${esc(lbl)} ${EXT_ICON}</a>
                   ${s.cached_image_url ? `<a class="source-link-secondary" href="${esc(s.cached_image_url)}" target="_blank" rel="noopener noreferrer">Cached page</a>` : ''}
                   ${s.article_url ? `<a class="source-link-secondary" href="${esc(s.article_url)}" target="_blank" rel="noopener noreferrer">Article</a>` : ''}
                 </div>
               `;
-            })
-            .join('');
-          const garbled = looksGarbledOcr(m.excerpt);
-          return `
+          })
+          .join('');
+        const garbled = looksGarbledOcr(m.excerpt);
+        return `
       <tr class="history-row">
         <td class="history-date-cell" data-label="Issue Date">
           <span class="history-date-main">${esc(formatReadableDate(m.issue_date))}</span>
@@ -1197,8 +1200,8 @@ function renderHistoryTable() {
         </td>
       </tr>
     `;
-        })
-        .join('')
+      })
+      .join('')
     : `<tr><td colspan="4">${allHistoryItems.length ? 'No mentions match the selected filters.' : 'No confirmed mentions recorded yet.'}</td></tr>`;
 }
 
@@ -1778,6 +1781,54 @@ document.getElementById('exclusive-search-form')?.addEventListener('submit', asy
   }
 });
 
+let activeExclusiveScanId = null;
+let exclusivePollTimer = null;
+
+function startExclusiveScanPolling(scanId, keywords = '') {
+  if (exclusivePollTimer) {
+    clearInterval(exclusivePollTimer);
+    exclusivePollTimer = null;
+  }
+  activeExclusiveScanId = scanId;
+  const btn = document.getElementById('exclusive-live-scan-btn');
+  const statusEl = document.getElementById('exclusive-search-status');
+  const kwInput = document.getElementById('exclusive-keywords-input');
+  if (keywords && kwInput && !kwInput.value) {
+    kwInput.value = keywords;
+    updateExclusiveTermsPreview();
+  }
+  if (btn) btn.disabled = true;
+
+  let lastMatchesCount = -1;
+  const pollOnce = async () => {
+    try {
+      const s = await fetch(`/api/scans/${encodeURIComponent(scanId)}`).then((r) => r.json());
+      renderExclusiveProgress(s);
+      const liveMatches = s.summary?.exclusiveMatches || s.progress?.exclusiveMatches || [];
+      if (liveMatches.length !== lastMatchesCount && liveMatches.length > 0) {
+        lastMatchesCount = liveMatches.length;
+        renderExclusiveResults(liveMatches, keywords);
+      }
+      if (s.status !== 'running') {
+        clearInterval(exclusivePollTimer);
+        exclusivePollTimer = null;
+        activeExclusiveScanId = null;
+        if (btn) btn.disabled = false;
+        const finalMatches = s.summary?.exclusiveMatches || liveMatches;
+        if (statusEl) {
+          statusEl.textContent = s.status === 'stopped'
+            ? `Live exclusive scan stopped · ${s.summary?.totalScanned || 0} pages scanned · ${finalMatches.length} match(es).`
+            : `Live exclusive scan finished · ${s.summary?.totalScanned || 0} pages scanned · ${finalMatches.length} match(es).`;
+        }
+        renderExclusiveResults(finalMatches, keywords);
+        loadDashboard(currentDate);
+      }
+    } catch { }
+  };
+  pollOnce();
+  exclusivePollTimer = setInterval(pollOnce, 2000);
+}
+
 document.getElementById('exclusive-live-scan-btn')?.addEventListener('click', async () => {
   const keywords = document.getElementById('exclusive-keywords-input')?.value?.trim() || '';
   const date = document.getElementById('exclusive-date-input')?.value || currentDate;
@@ -1812,27 +1863,7 @@ document.getElementById('exclusive-live-scan-btn')?.addEventListener('click', as
       btn.disabled = false;
       return;
     }
-    let lastMatchesCount = -1;
-    const pollOnce = async () => {
-      try {
-        const s = await fetch(`/api/scans/${encodeURIComponent(data.scanId)}`).then((r) => r.json());
-        renderExclusiveProgress(s);
-        const liveMatches = s.summary?.exclusiveMatches || s.progress?.exclusiveMatches || [];
-        if (liveMatches.length !== lastMatchesCount && liveMatches.length > 0) {
-          lastMatchesCount = liveMatches.length;
-          renderExclusiveResults(liveMatches, keywords);
-        }
-        if (s.status !== 'running') {
-          clearInterval(poll);
-          btn.disabled = false;
-          const finalMatches = s.summary?.exclusiveMatches || liveMatches;
-          statusEl.textContent = `Live exclusive scan finished · ${s.summary?.totalScanned || 0} pages scanned · ${finalMatches.length} match(es).`;
-          renderExclusiveResults(finalMatches, keywords);
-        }
-      } catch {}
-    };
-    pollOnce();
-    const poll = setInterval(pollOnce, 2000);
+    startExclusiveScanPolling(data.scanId, keywords);
   } catch (err) {
     statusEl.textContent = `Error: ${err.message}`;
     btn.disabled = false;

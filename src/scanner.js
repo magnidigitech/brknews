@@ -41,8 +41,8 @@ export function isScanRunning() {
 
 export function getActiveScanInfo() {
   if (!activeScan) return null;
-  const { scanId, issueDate, triggerType, startedAt, progress, stopRequested } = activeScan;
-  return { scanId, issueDate, triggerType, startedAt, progress, stopRequested: Boolean(stopRequested) };
+  const { scanId, issueDate, triggerType, startedAt, progress, stopRequested, exclusiveKeywords } = activeScan;
+  return { scanId, issueDate, triggerType, startedAt, progress, stopRequested: Boolean(stopRequested), exclusiveKeywords: exclusiveKeywords || null };
 }
 
 export function stopActiveScan() {
@@ -298,7 +298,7 @@ export async function runScan(
   const startedAt = new Date().toISOString();
   const progress = buildInitialProgress(scanId, issueDate, startedAt, targetPubs);
   const abortController = new AbortController();
-  activeScan = { scanId, issueDate, triggerType, startedAt, progress, abortController, stopRequested: false };
+  activeScan = { scanId, issueDate, triggerType, startedAt, progress, abortController, stopRequested: false, exclusiveKeywords: exclusiveKeywords || null };
   createScan({ id: scanId, issueDate, triggerType });
   updateScanProgress(scanId, progress);
 

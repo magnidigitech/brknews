@@ -224,7 +224,7 @@ function buildSegmentSummaries(words) {
       avgLineHeight,
       text,
       isDatelineStart: looksLikeStoryDateline(segLines[0].text),
-      isHeadlineCandidate: avgLineHeight >= medianLineHeight * 1.32 && segWords.length <= 28,
+      isHeadlineCandidate: avgLineHeight >= medianLineHeight * 1.22 && segWords.length <= 28,
     });
   };
 
@@ -375,9 +375,12 @@ function computeCropBox(words, hits, pageW, pageH) {
   let maxX = Math.max(...selected.map((s) => s.maxX));
   let maxY = Math.max(...selected.map((s) => s.maxY));
 
-  // If the top selected segment is a photo caption (short text, no headline above), safely include the photo directly above it
+  // If the top selected segment is a standalone photo caption (not a headline above a dateline/body), safely include the photo directly above it
   const finalTop = selected.reduce((best, s) => (s.minY < best.minY ? s : best), selected[0]);
-  if (finalTop && !finalTop.isHeadlineCandidate && finalTop.words.length <= 30) {
+  const hasDatelineOrBodyBelow = selected.some(
+    (s) => s.segId !== finalTop.segId && s.minY >= finalTop.maxY - 10 && (s.isDatelineStart || s.words.length > 25)
+  );
+  if (finalTop && !finalTop.isHeadlineCandidate && finalTop.words.length <= 30 && !hasDatelineOrBodyBelow) {
     const blockersAbove = segments.filter(
       (s) =>
         !selectedIds.has(s.segId) &&
@@ -536,8 +539,8 @@ async function ensureCompositePageImage({ pubSlug, issueDate, pageId, imageUrl, 
               '-y',
               '-i', jpgPath,
               '-i', pngPath,
-              '-filter_complex', `[0:v]scale=${pngDims.width}:${pngDims.height}[bg];[bg][1:v]overlay=0:0`,
-              '-q:v', '2',
+              '-filter_complex', `[0:v]scale=${pngDims.width}:${pngDims.height}:flags=lanczos[bg];[bg][1:v]overlay=0:0`,
+              '-q:v', '1',
               compositePath,
             ],
             { timeout: 20000 }
@@ -682,7 +685,7 @@ export async function generateMentionClipping({
 
   await execFileAsync(
     'ffmpeg',
-    ['-y', '-i', cropSourcePath, '-vf', `crop=${sw}:${sh}:${sx}:${sy}`, '-q:v', '2', outPath],
+    ['-y', '-i', cropSourcePath, '-vf', `crop=${sw}:${sh}:${sx}:${sy}`, '-q:v', '1', outPath],
     { timeout: 20000 }
   );
 

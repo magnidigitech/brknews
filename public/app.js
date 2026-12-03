@@ -36,10 +36,11 @@ function setBanner(msg, show = true) {
 }
 
 // Accessible tab switching
-const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+const tabs = Array.from(document.querySelectorAll('.subnav [role="tab"]'));
+const panels = Array.from(document.querySelectorAll('.tabs-shell > [role="tabpanel"]'));
 
 function activateTab(tab, { persist = true } = {}) {
+  if (!tab || !tabs.includes(tab)) return;
   for (const t of tabs) {
     const selected = t === tab;
     t.setAttribute('aria-selected', String(selected));
@@ -77,19 +78,29 @@ for (const tab of tabs) {
   });
 }
 
-// Restore previously active tab across refreshes
-{
+// Restore previously active tab across refreshes (including legacy #hist-tab-* hashes)
+function restoreTabFromHashOrStorage() {
   let savedId = window.location.hash ? window.location.hash.slice(1) : '';
   if (!savedId) {
     try {
       savedId = sessionStorage.getItem('epaper_active_tab') || '';
     } catch { }
   }
+  if (savedId === 'hist-tab-exclusive' || savedId === 'hist-tab-mentions') {
+    const histTab = document.getElementById('tab-history');
+    if (histTab) {
+      activateTab(histTab, { persist: true });
+      switchHistorySubtab(savedId === 'hist-tab-exclusive' ? 'exclusive' : 'mentions');
+    }
+    return;
+  }
   const initialTab = tabs.find((t) => t.id === savedId);
   if (initialTab) {
     activateTab(initialTab, { persist: false });
   }
 }
+restoreTabFromHashOrStorage();
+window.addEventListener('hashchange', restoreTabFromHashOrStorage);
 
 function toTitleCase(str) {
   return String(str || '')

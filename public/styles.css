@@ -974,7 +974,8 @@ dialog::backdrop {
   gap: 10px;
 }
 
-.clipping-thumb-btn {
+.clipping-thumb-btn,
+.clipping-preview-btn {
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -988,21 +989,24 @@ dialog::backdrop {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.clipping-thumb-btn:hover {
+.clipping-thumb-btn:hover,
+.clipping-preview-btn:hover {
   border-color: var(--ink-blue, #14365d);
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
 }
 
-.clipping-thumb-img {
+.clipping-thumb-img,
+.clipping-preview-btn img {
   display: block;
   width: 100%;
-  max-height: 220px;
-  object-fit: cover;
-  object-position: top center;
-  background: #fff;
+  height: 220px;
+  object-fit: contain;
+  object-position: center;
+  background: #faf9f6;
 }
 
-.clipping-thumb-meta {
+.clipping-thumb-meta,
+.clipping-caption {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1013,9 +1017,19 @@ dialog::backdrop {
   border-top: 1px solid var(--border);
 }
 
-.clipping-thumb-label {
+.clipping-thumb-label,
+.clipping-kind-pill {
   font-weight: 600;
   color: var(--text, #1f2933);
+}
+
+.clipping-kind-pill {
+  font-size: 0.72rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eef2f6;
+  color: #334e68;
+  white-space: nowrap;
 }
 
 .mention-crop-badge {
@@ -1038,9 +1052,13 @@ dialog::backdrop {
   font-size: 0.82rem;
 }
 
-.clipping-modal {
-  width: min(94vw, 920px);
-  max-height: 90vh;
+dialog.clipping-modal,
+dialog.clipping-modal[open] {
+  width: min(96vw, 1280px);
+  inline-size: min(96vw, 1280px);
+  max-width: 96vw;
+  max-inline-size: 96vw;
+  max-height: 94vh;
   padding: 16px;
   border-radius: 12px;
 }
@@ -1065,18 +1083,25 @@ dialog::backdrop {
 }
 
 .clipping-modal-body {
-  max-height: 66vh;
+  height: calc(94vh - 135px);
+  max-height: calc(94vh - 135px);
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: #f8fafc;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
 }
 
 .clipping-modal-body img {
   display: block;
+  width: 100%;
+  height: 100%;
   max-width: 100%;
-  height: auto;
+  max-height: 100%;
+  object-fit: contain;
   margin: 0 auto;
 }
 

@@ -988,6 +988,7 @@ app.post('/api/exclusive-search', async (req, res) => {
         edition: p.edition,
         issueDate: p.issue_date,
         pageId: p.page_id,
+        pageLabel: p.page_label,
         imageUrl: p.image_url,
         pageUrl: p.page_url,
         customKeywords: keywords,

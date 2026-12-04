@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { normalizeText } from './matcher.js';
+import { getSharedBrowser } from './adapters/utils.js';
 
 const execFileAsync = promisify(execFile);
 const TESSDATA_DIR =
@@ -225,7 +226,7 @@ function buildSegmentSummaries(words) {
       avgLineHeight,
       text,
       isDatelineStart: looksLikeStoryDateline(segLines[0].text),
-      isHeadlineCandidate: avgLineHeight >= medianLineHeight * 1.22 && segWords.length <= 28,
+      isHeadlineCandidate: avgLineHeight >= medianLineHeight * 1.12 && segWords.length <= 28,
     });
   };
 
@@ -355,14 +356,16 @@ function computeCropBox(words, hits, pageW, pageH) {
       }
     }
   }
-  // If we only attached a short photo caption (not a headline), check above the photo for the true headline
-  if (headlineSeg && !headlineSeg.isHeadlineCandidate && headlineSeg.words.length <= 28) {
+  // If we only attached a short photo caption/dateline, check above it for the true headline
+  if (headlineSeg && headlineSeg.words.length <= 28) {
     const maxPhotoHeadGap = Math.min(620, pageH * 0.25);
     const upperHead = segments
       .filter((c) => {
-        if (selectedIds.has(c.segId) || !c.isHeadlineCandidate) return false;
+        if (selectedIds.has(c.segId)) return false;
         const gap = headlineSeg.minY - c.maxY;
         if (gap < -10 || gap > maxPhotoHeadGap) return false;
+        const isTitleLike = c.isHeadlineCandidate || (gap <= 90 && c.words.length <= 16 && c.avgLineHeight >= medianLineHeight * 1.05 && !c.isDatelineStart);
+        if (!isTitleLike) return false;
         const sameCol = horizontalOverlapRatio(headlineSeg, c) >= 0.35;
         const wideSpan = c.minX <= headlineSeg.minX + 60 && c.maxX >= headlineSeg.minX + 60;
         return sameCol || wideSpan;
@@ -802,6 +805,7 @@ export async function generateMentionClipping({
   edition,
   issueDate,
   pageId,
+  pageLabel = null,
   imageUrl,
   pageUrl,
   publisherClippingUrl = null,
@@ -942,6 +946,18 @@ export async function generateMentionClipping({
     { timeout: 20000 }
   );
 
+  await brandClippingImage({
+    outPath,
+    cropWidth: sw,
+    pubSlug,
+    publisher,
+    edition,
+    issueDate,
+    pageLabel,
+    pageId,
+    pageUrl,
+  });
+
   const buf = await fs.readFile(outPath);
   const hash = crypto.createHash('sha256').update(buf).digest('hex');
 
@@ -951,4 +967,122 @@ export async function generateMentionClipping({
     clippingReason: null,
     clippingHash: hash,
   };
+}
+
+function findLogoDataUri(pubSlug) {
+  const logosDir = path.resolve(process.cwd(), 'public', 'logos');
+  const exts = [
+    ['.png', 'image/png'],
+    ['.webp', 'image/webp'],
+    ['.jpg', 'image/jpeg'],
+    ['.svg', 'image/svg+xml'],
+  ];
+  for (const [ext, mime] of exts) {
+    const p = path.join(logosDir, `${pubSlug}${ext}`);
+    if (fsSync.existsSync(p)) {
+      const b64 = fsSync.readFileSync(p).toString('base64');
+      return `data:${mime};base64,${b64}`;
+    }
+  }
+  return null;
+}
+
+function escHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function brandClippingImage({ outPath, cropWidth, pubSlug, publisher, edition, issueDate, pageLabel, pageId, pageUrl }) {
+  let page;
+  try {
+    const cropBuf = await fs.readFile(outPath);
+    const cropUri = `data:image/jpeg;base64,${cropBuf.toString('base64')}`;
+    const logoUri = findLogoDataUri(pubSlug);
+
+    const [yyyy, mm, dd] = String(issueDate || '').split('-');
+    const dateDisplay = yyyy && mm && dd ? `${dd}/${mm}/${yyyy}` : issueDate || '';
+    const editionDisplay = String(edition || 'Main').replace(/_/g, ' ').trim();
+    const pageNumMatch = String(pageLabel || pageId || '').match(/(\d+)/);
+    const pageNum = pageNumMatch ? pageNumMatch[1] : String(pageLabel || pageId || '');
+    let sourceDomain = publisher || '';
+    if (pageUrl) {
+      try {
+        sourceDomain = new URL(pageUrl).origin;
+      } catch {
+        sourceDomain = pageUrl;
+      }
+    }
+
+    const targetW = Math.max(540, Math.min(1100, Number(cropWidth) || 720));
+    const headerHtml = logoUri
+      ? `<img class="brand-logo" src="${logoUri}" alt="${escHtml(publisher)}">`
+      : `<div class="brand-text">${escHtml(publisher)}</div>`;
+
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { background: #ffffff; display: inline-block; }
+      .card {
+        background: #ffffff;
+        padding: 14px 16px 14px;
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .brand-logo {
+        max-height: 52px;
+        max-width: 240px;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+        margin-bottom: 10px;
+        display: block;
+      }
+      .brand-text {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 20px;
+        font-weight: 700;
+        color: #0f172a;
+        margin-bottom: 10px;
+      }
+      .clip-img {
+        display: block;
+        width: ${targetW}px;
+        height: auto;
+      }
+      .footer {
+        width: 100%;
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid #cbd5e1;
+        text-align: center;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+        color: #0f172a;
+        font-weight: 500;
+      }
+    </style></head><body>
+      <div class="card" id="clip-card">
+        ${headerHtml}
+        <img class="clip-img" src="${cropUri}">
+        <div class="footer">
+          <div>${escHtml(dateDisplay)} | ${escHtml(editionDisplay)} | Page : ${escHtml(pageNum)}</div>
+          <div>Source : ${escHtml(sourceDomain)}</div>
+        </div>
+      </div>
+    </body></html>`;
+
+    const browser = await getSharedBrowser();
+    page = await browser.newPage({ viewport: { width: targetW + 60, height: 1200 }, deviceScaleFactor: 2 });
+    await page.setContent(html, { waitUntil: 'load' });
+    const card = page.locator('#clip-card');
+    await card.screenshot({ path: outPath, type: 'jpeg', quality: 92 });
+  } catch (err) {
+    console.warn(`[Clipping brand] skipped for ${outPath}:`, err.message);
+  } finally {
+    await page?.close().catch(() => {});
+  }
 }

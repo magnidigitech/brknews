@@ -261,10 +261,49 @@ function horizontalOverlapRatio(a, b) {
   return minW > 0 ? overlap / minW : 0;
 }
 
+function hasStoryBoundaryBetween(segments, segA, segB) {
+  const topSeg = segA.minY <= segB.minY ? segA : segB;
+  const botSeg = segA.minY <= segB.minY ? segB : segA;
+  // If bottom segment itself is a headline/dateline below a body segment, it starts a new story
+  if (!topSeg.isHeadlineCandidate && (botSeg.isHeadlineCandidate || botSeg.isDatelineStart) && botSeg.minY > topSeg.maxY - 10) {
+    return true;
+  }
+  // If any headline or dateline sits vertically between topSeg and botSeg in the same horizontal region, they are separate stories
+  return segments.some(
+    (m) =>
+      m.segId !== topSeg.segId &&
+      m.segId !== botSeg.segId &&
+      (m.isHeadlineCandidate || m.isDatelineStart) &&
+      m.minY >= topSeg.maxY - 10 &&
+      m.maxY <= botSeg.minY + 10 &&
+      (horizontalOverlapRatio(topSeg, m) >= 0.3 || horizontalOverlapRatio(botSeg, m) >= 0.3)
+  );
+}
+
+function clusterMatchedSegments(segments, matchedSegs, pageW, pageH) {
+  const ordered = [...matchedSegs].sort((a, b) => a.minY - b.minY);
+  const clusters = [];
+  for (const seg of ordered) {
+    const targetCluster = clusters.find((cl) =>
+      cl.some((a) => {
+        const dx = Math.max(0, Math.max(a.minX - seg.maxX, seg.minX - a.maxX));
+        const dy = Math.max(0, Math.max(a.minY - seg.maxY, seg.minY - a.maxY));
+        return dx <= pageW * 0.35 && dy <= pageH * 0.16 && !hasStoryBoundaryBetween(segments, a, seg);
+      })
+    );
+    if (targetCluster) {
+      targetCluster.push(seg);
+    } else {
+      clusters.push([seg]);
+    }
+  }
+  return clusters;
+}
+
 /**
  * Compute a safe bounding box around the matched article/caption without attaching nearby unrelated stories.
  */
-function computeCropBox(words, hits, pageW, pageH) {
+function computeCropBox(words, hits, pageW, pageH, storyIndex = 0) {
   if (!hits.length) return null;
 
   const { segments, medianLineHeight } = buildSegmentSummaries(words);
@@ -272,14 +311,9 @@ function computeCropBox(words, hits, pageW, pageH) {
   const matchedSegs = segments.filter((s) => matchedSegIds.has(s.segId));
   if (!matchedSegs.length) return null;
 
-  // Pick the primary matched segment (preferring exact hit & larger word count)
-  matchedSegs.sort((a, b) => b.words.length - a.words.length);
-  const anchor = matchedSegs[0];
-  const cluster = matchedSegs.filter((s) => {
-    const dx = Math.max(0, Math.max(anchor.minX - s.maxX, s.minX - anchor.maxX));
-    const dy = Math.max(0, Math.max(anchor.minY - s.maxY, s.minY - anchor.maxY));
-    return dx <= pageW * 0.35 && dy <= pageH * 0.16;
-  });
+  const clusters = clusterMatchedSegments(segments, matchedSegs, pageW, pageH);
+  const cluster = clusters[storyIndex] || clusters[0];
+  const anchor = [...cluster].sort((a, b) => b.words.length - a.words.length)[0];
 
   const selectedIds = new Set(cluster.map((s) => s.segId));
 
@@ -483,12 +517,18 @@ function computeCropBox(words, hits, pageW, pageH) {
   const w = Math.min(pageW - x, Math.round(maxX - minX + padX * 2));
   const h = Math.min(pageH - y, Math.round(clampedMaxY - y));
 
+  const storyHeadline = headlineSeg?.words?.map((w) => w.text).join(' ').trim() || null;
+
   return {
     x,
     y,
     w,
     h,
     kind: 'article',
+    headline: storyHeadline,
+    totalStories: clusters.length,
+    hasBlockerAbove: blockersAbove.length > 0 || storyIndex > 0,
+    hasBlockerBelow: blockersBelow.length > 0 || storyIndex < clusters.length - 1,
     anchor: { minX: anchor.minX, minY: anchor.minY, maxX: anchor.maxX, maxY: anchor.maxY },
   };
 }
@@ -518,7 +558,7 @@ async function loadGrayscaleMap(imagePath, cropW, cropH) {
  * 1. Detect an enclosing rectangular article border box (e.g. Eenadu boxed stories).
  * 2. Clamp top/bottom boundaries at horizontal dividing rules so adjacent stories are excluded.
  */
-async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, sy, sw, sh, anchor }) {
+async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, sy, sw, sh, anchor, hasBlockerAbove = false, hasBlockerBelow = false }) {
   const gray = await loadGrayscaleMap(cropSourcePath, cropW, cropH);
   if (!gray || !anchor) return { sx, sy, sw, sh };
 
@@ -590,8 +630,9 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
   if (boxLeft !== -1 && boxRight !== -1 && boxRight - boxLeft >= 130) {
     const innerX1 = boxLeft + 12;
     const innerX2 = boxRight - 12;
+    const minBoxTop = hasBlockerAbove ? Math.max(pageHeaderBottom, Math.round(sy / scaleY) - 18) : pageHeaderBottom;
     let boxTop = -1;
-    for (let y = ay1 - 4; y >= Math.max(pageHeaderBottom, ay1 - Math.round(gH * 0.55)); y--) {
+    for (let y = ay1 - 4; y >= Math.max(minBoxTop, ay1 - Math.round(gH * 0.55)); y--) {
       if (isHorizontalRule(y, innerX1, innerX2) && rowDarkFrac(y, innerX1, innerX2, 175) >= 0.68) {
         // Skip interior photo bottom borders where the enclosing box borders continue upward
         // and dense photo pixels sit directly above y
@@ -609,12 +650,19 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
         break;
       }
     }
+    if (boxTop === -1 && hasBlockerAbove) {
+      boxTop = Math.max(pageHeaderBottom, Math.round(sy / scaleY));
+    }
+    const maxBoxBottom = hasBlockerBelow ? Math.min(gH - 3, Math.round((sy + sh) / scaleY) + 12) : Math.min(gH - 3, ay2 + Math.round(gH * 0.52));
     let boxBottom = -1;
-    for (let y = ay2 + 4; y <= Math.min(gH - 3, ay2 + Math.round(gH * 0.52)); y++) {
+    for (let y = ay2 + 4; y <= maxBoxBottom; y++) {
       if (isHorizontalRule(y, innerX1, innerX2) && rowDarkFrac(y, innerX1, innerX2, 175) >= 0.68) {
         boxBottom = y;
         break;
       }
+    }
+    if (boxBottom === -1 && hasBlockerBelow) {
+      boxBottom = Math.min(gH - 3, Math.round((sy + sh) / scaleY));
     }
     if (boxTop !== -1 && boxBottom !== -1 && boxBottom - boxTop >= 80 && boxBottom - boxTop <= gH * 0.75) {
       const pad = 6;
@@ -645,7 +693,7 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
     }
     // If unboxed and no dividing rule separates gy1 from content directly above (photo, dateline, or headline),
     // walk upward across the full article width until hitting a horizontal dividing rule or a clear story-separator whitespace band.
-    if (!hasRuleAtTop && gy1 > pageHeaderBottom + 10) {
+    if (!hasRuleAtTop && !hasBlockerAbove && gy1 > pageHeaderBottom + 10) {
       const spanX1 = Math.max(2, gx1 + 4);
       const spanX2 = Math.min(gW - 3, gx2 - 4);
       const hasImmediateContentAbove = (() => {
@@ -924,7 +972,38 @@ export async function generateMentionClipping({
     };
   }
 
-  // Scale OCR coordinates to the composite crop image dimensions
+  return renderStoryCrop({
+    box,
+    cropSourcePath,
+    cropDims,
+    ocrDims,
+    outPath,
+    relPath,
+    pubSlug,
+    publisher,
+    edition,
+    issueDate,
+    pageLabel,
+    pageId,
+    pageUrl,
+  });
+}
+
+async function renderStoryCrop({
+  box,
+  cropSourcePath,
+  cropDims,
+  ocrDims,
+  outPath,
+  relPath,
+  pubSlug,
+  publisher,
+  edition,
+  issueDate,
+  pageLabel,
+  pageId,
+  pageUrl,
+}) {
   const scaleX = cropDims.width / ocrDims.width;
   const scaleY = cropDims.height / ocrDims.height;
   let sx = Math.max(0, Math.round(box.x * scaleX));
@@ -950,6 +1029,8 @@ export async function generateMentionClipping({
     sw,
     sh,
     anchor: scaledAnchor,
+    hasBlockerAbove: Boolean(box.hasBlockerAbove),
+    hasBlockerBelow: Boolean(box.hasBlockerBelow),
   });
   sx = refined.sx;
   sy = refined.sy;
@@ -983,7 +1064,104 @@ export async function generateMentionClipping({
     clippingKind: finalKind,
     clippingReason: null,
     clippingHash: hash,
+    headline: box.headline || null,
   };
+}
+
+/**
+ * Generate separate clippings for every distinct matching story on a page (runs TSV once).
+ */
+export async function generateAllStoryClippings({
+  publisher,
+  edition,
+  issueDate,
+  pageId,
+  pageLabel = null,
+  imageUrl,
+  pageUrl,
+  publisherClippingUrl = null,
+  status = 'ok',
+  customKeywords = null,
+}) {
+  if (status === 'access_required' || (publisherClippingUrl && /^https?:\/\//i.test(publisherClippingUrl))) {
+    const single = await generateMentionClipping({
+      publisher,
+      edition,
+      issueDate,
+      pageId,
+      pageLabel,
+      imageUrl,
+      pageUrl,
+      publisherClippingUrl,
+      status,
+      customKeywords,
+    });
+    return [single];
+  }
+
+  const pubSlug = publisherSlug(publisher);
+  const outDir = path.join(CLIPPINGS_ROOT, pubSlug, issueDate);
+  await fs.mkdir(outDir, { recursive: true });
+  const safeEdition = (edition || 'main').replace(/[^a-z0-9_-]/gi, '_');
+  const kwSuffix = customKeywords
+    ? `_ex_${crypto.createHash('sha1').update(String(customKeywords)).digest('hex').slice(0, 6)}`
+    : '';
+
+  const { cropSourcePath, ocrSourcePath } = await ensureCompositePageImage({
+    pubSlug,
+    issueDate,
+    pageId,
+    imageUrl,
+    pageUrl,
+  });
+
+  if (!cropSourcePath || !ocrSourcePath) {
+    return [{ clippingPath: null, clippingKind: 'unavailable', clippingReason: 'Original page image is unavailable for clipping.', clippingHash: null }];
+  }
+
+  const ocrDims = await getImageDimensions(ocrSourcePath);
+  const cropDims = cropSourcePath === ocrSourcePath ? ocrDims : await getImageDimensions(cropSourcePath);
+  if (cropDims.width < 600 || cropDims.height < 600 || ocrDims.width < 400 || ocrDims.height < 400) {
+    return [{ clippingPath: null, clippingKind: 'unavailable', clippingReason: 'Available page image is too low-resolution or blurry for a readable clipping.', clippingHash: null }];
+  }
+
+  const { words, hits } = await locateMatchedWordsWithOffsets(ocrSourcePath, ocrDims.width, ocrDims.height, customKeywords);
+  if (!hits.length) {
+    return [{ clippingPath: null, clippingKind: 'unavailable', clippingReason: 'Could not locate exact mention coordinates on the page image.', clippingHash: null }];
+  }
+
+  const firstBox = computeCropBox(words, hits, ocrDims.width, ocrDims.height, 0);
+  if (!firstBox || firstBox.w < 80 || firstBox.h < 40) {
+    return [{ clippingPath: null, clippingKind: 'unavailable', clippingReason: 'Article boundary could not be cropped cleanly.', clippingHash: null }];
+  }
+
+  const totalStories = firstBox.totalStories || 1;
+  const results = [];
+  for (let sIdx = 0; sIdx < totalStories; sIdx++) {
+    const box = sIdx === 0 ? firstBox : computeCropBox(words, hits, ocrDims.width, ocrDims.height, sIdx);
+    if (!box || box.w < 80 || box.h < 40) continue;
+    const storySuffix = sIdx > 0 ? `_s${sIdx + 1}` : '';
+    const fileName = `${safeEdition}_${pageId}${kwSuffix}${storySuffix}.jpg`;
+    const relPath = `${pubSlug}/${issueDate}/${fileName}`;
+    const outPath = path.join(outDir, fileName);
+    const clip = await renderStoryCrop({
+      box,
+      cropSourcePath,
+      cropDims,
+      ocrDims,
+      outPath,
+      relPath,
+      pubSlug,
+      publisher,
+      edition,
+      issueDate,
+      pageLabel,
+      pageId,
+      pageUrl,
+    });
+    results.push({ ...clip, storyIndex: sIdx });
+  }
+  return results.length ? results : [{ clippingPath: null, clippingKind: 'unavailable', clippingReason: 'Article boundary could not be cropped cleanly.', clippingHash: null }];
 }
 
 function findLogoDataUri(pubSlug) {

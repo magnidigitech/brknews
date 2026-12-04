@@ -18,7 +18,7 @@ import {
 } from './db.js';
 import { matchMentions, matchRegions, matchExclusiveKeywords, normalizeText } from './matcher.js';
 import { runLayeredOcrOnImage, runWithOcrOptions, pdfToImages } from './ocr.js';
-import { generateMentionClipping } from './clipping.js';
+import { generateMentionClipping, generateAllStoryClippings } from './clipping.js';
 import { groupMentionsByStory } from './grouping.js';
 import { pushScanToRemote } from './sync.js';
 import { scanEenadu } from './adapters/eenadu.js';
@@ -342,9 +342,9 @@ export async function runScan(
         const em = matchExclusiveKeywords(pageRes.text || '', exclusiveKeywords);
         if (em.matched) {
           exactCount++;
-          let clip = { clippingPath: null, clippingKind: null };
+          let clips = [{ clippingPath: null, clippingKind: null }];
           try {
-            clip = await generateMentionClipping({
+            clips = await generateAllStoryClippings({
               publisher: pageRes.publisher,
               edition: pageRes.edition,
               issueDate: pageRes.issueDate,
@@ -359,22 +359,25 @@ export async function runScan(
           } catch {
             // Continue even if clipping fails
           }
-          const clippingUrl = clip.clippingPath ? `/api/clipping?path=${encodeURIComponent(clip.clippingPath)}` : null;
-          exclusiveMatches.push({
-            publisher: pageRes.publisher,
-            edition: pageRes.edition,
-            issue_date: pageRes.issueDate,
-            page_id: pageRes.pageId,
-            page_label: pageRes.pageLabel,
-            page_url: pageRes.pageUrl,
-            matched_keyword: em.matchedKeyword,
-            headline: em.headline,
-            excerpt: em.excerpt,
-            clipping_path: clip.clippingPath,
-            clipping_url: clippingUrl,
-            clipping_download_url: clippingUrl ? `${clippingUrl}&download=1` : null,
-            clipping_kind: clip.clippingKind,
-          });
+          for (let sIdx = 0; sIdx < clips.length; sIdx++) {
+            const clip = clips[sIdx];
+            const clippingUrl = clip.clippingPath ? `/api/clipping?path=${encodeURIComponent(clip.clippingPath)}` : null;
+            exclusiveMatches.push({
+              publisher: pageRes.publisher,
+              edition: pageRes.edition,
+              issue_date: pageRes.issueDate,
+              page_id: sIdx > 0 ? `${pageRes.pageId}#story${sIdx + 1}` : pageRes.pageId,
+              page_label: pageRes.pageLabel,
+              page_url: pageRes.pageUrl,
+              matched_keyword: em.matchedKeyword,
+              headline: clip.headline || em.headline,
+              excerpt: em.excerpt,
+              clipping_path: clip.clippingPath,
+              clipping_url: clippingUrl,
+              clipping_download_url: clippingUrl ? `${clippingUrl}&download=1` : null,
+              clipping_kind: clip.clippingKind,
+            });
+          }
           progress.exclusiveMatches = exclusiveMatches;
           emitEvent({ type: 'mention_found', publisher: pageRes.publisher, matchType: 'exact' });
         }
@@ -389,9 +392,9 @@ export async function runScan(
         if (m.matchType === 'exact') exactCount++;
         else reviewCount++;
 
-        let clip = { clippingPath: null, clippingKind: null, clippingReason: null, clippingHash: null };
+        let clips = [{ clippingPath: null, clippingKind: null, clippingReason: null, clippingHash: null }];
         try {
-          clip = await generateMentionClipping({
+          clips = await generateAllStoryClippings({
             publisher: pageRes.publisher,
             edition: pageRes.edition,
             issueDate: pageRes.issueDate,
@@ -403,34 +406,38 @@ export async function runScan(
             status: pageRes.status,
           });
         } catch (clipErr) {
-          clip = {
+          clips = [{
             clippingPath: null,
             clippingKind: 'unavailable',
             clippingReason: `Could not generate clipping: ${clipErr.message}`,
             clippingHash: null,
-          };
+          }];
         }
 
-        upsertMention({
-          publisher: pageRes.publisher,
-          edition: pageRes.edition,
-          issueDate: pageRes.issueDate,
-          pageId: pageRes.pageId,
-          pageLabel: pageRes.pageLabel,
-          pageUrl: pageRes.pageUrl,
-          articleUrl: m.articleUrl || pageRes.articleUrl || null,
-          headline: m.headline,
-          excerpt: m.excerpt,
-          matchType: m.matchType,
-          matchReason: m.reason,
-          confidence: m.confidence,
-          sourceKind: pageRes.sourceKind || 'ocr',
-          clippingPath: clip.clippingPath,
-          clippingKind: clip.clippingKind,
-          clippingReason: clip.clippingReason,
-          clippingHash: clip.clippingHash,
-        });
-        emitEvent({ type: 'mention_found', publisher: pageRes.publisher, matchType: m.matchType });
+        for (let sIdx = 0; sIdx < clips.length; sIdx++) {
+          const clip = clips[sIdx];
+          const storyPageId = sIdx > 0 ? `${pageRes.pageId}#story${sIdx + 1}` : pageRes.pageId;
+          upsertMention({
+            publisher: pageRes.publisher,
+            edition: pageRes.edition,
+            issueDate: pageRes.issueDate,
+            pageId: storyPageId,
+            pageLabel: pageRes.pageLabel,
+            pageUrl: pageRes.pageUrl,
+            articleUrl: m.articleUrl || pageRes.articleUrl || null,
+            headline: clip.headline || m.headline,
+            excerpt: m.excerpt,
+            matchType: m.matchType,
+            matchReason: m.reason,
+            confidence: m.confidence,
+            sourceKind: pageRes.sourceKind || 'ocr',
+            clippingPath: clip.clippingPath,
+            clippingKind: clip.clippingKind,
+            clippingReason: clip.clippingReason,
+            clippingHash: clip.clippingHash,
+          });
+          emitEvent({ type: 'mention_found', publisher: pageRes.publisher, matchType: m.matchType });
+        }
       }
     }
 

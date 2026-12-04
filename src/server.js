@@ -26,7 +26,7 @@ import {
   saveExclusiveScanRun,
   listExclusiveScanRuns,
 } from './db.js';
-import { generateMentionClipping } from './clipping.js';
+import { generateMentionClipping, generateAllStoryClippings } from './clipping.js';
 import { mapWithPool } from './ocr.js';
 import { runScan, startScan, stopActiveScan, runExclusiveAutomation, scanUploadedFile, isScanRunning, getActiveScanInfo } from './scanner.js';
 import { matchExclusiveKeywords, getDefaultKeywordsSummary } from './matcher.js';
@@ -980,10 +980,10 @@ app.post('/api/exclusive-search', async (req, res) => {
       matchedPages.push({ p, m });
     }
   }
-  const results = await mapWithPool(matchedPages, 4, async ({ p, m }) => {
-    let clip = { clippingPath: null, clippingKind: null };
+  const perPageResults = await mapWithPool(matchedPages, 4, async ({ p, m }) => {
+    let clips = [{ clippingPath: null, clippingKind: null }];
     try {
-      clip = await generateMentionClipping({
+      clips = await generateAllStoryClippings({
         publisher: p.publisher,
         edition: p.edition,
         issueDate: p.issue_date,
@@ -996,24 +996,26 @@ app.post('/api/exclusive-search', async (req, res) => {
     } catch {
       // Continue even if clipping fails
     }
-    const clippingUrl = clip.clippingPath ? `/api/clipping?path=${encodeURIComponent(clip.clippingPath)}` : null;
-    return {
-      publisher: p.publisher,
-      edition: p.edition,
-      issue_date: p.issue_date,
-      page_id: p.page_id,
-      page_label: p.page_label,
-      page_url: p.page_url,
-      matched_keyword: m.matchedKeyword,
-      headline: m.headline,
-      excerpt: m.excerpt,
-      clipping_path: clip.clippingPath,
-      clipping_url: clippingUrl,
-      clipping_download_url: clippingUrl ? `${clippingUrl}&download=1` : null,
-      clipping_kind: clip.clippingKind,
-    };
+    return clips.map((clip, sIdx) => {
+      const clippingUrl = clip.clippingPath ? `/api/clipping?path=${encodeURIComponent(clip.clippingPath)}` : null;
+      return {
+        publisher: p.publisher,
+        edition: p.edition,
+        issue_date: p.issue_date,
+        page_id: sIdx > 0 ? `${p.page_id}#story${sIdx + 1}` : p.page_id,
+        page_label: p.page_label,
+        page_url: p.page_url,
+        matched_keyword: m.matchedKeyword,
+        headline: clip.headline || m.headline,
+        excerpt: m.excerpt,
+        clipping_path: clip.clippingPath,
+        clipping_url: clippingUrl,
+        clipping_download_url: clippingUrl ? `${clippingUrl}&download=1` : null,
+        clipping_kind: clip.clippingKind,
+      };
+    });
   });
-  const groupedResults = groupMentionsByStory(results);
+  const groupedResults = groupMentionsByStory(perPageResults.flat());
   if (groupedResults.length > 0) {
     saveExclusiveScanRun({
       issueDate: date,

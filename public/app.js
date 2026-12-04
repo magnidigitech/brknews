@@ -1125,6 +1125,9 @@ stopScanDialog?.addEventListener('close', async () => {
     const data = await res.json();
     if (!res.ok) {
       setBanner(data.reason || data.error || 'No scan is currently running.', true);
+      stopScanPolling();
+      stopElapsedTicker();
+      await loadDashboard(currentDate);
     } else {
       setBanner('Stop requested — finishing current step and saving scanned pages…', true);
     }

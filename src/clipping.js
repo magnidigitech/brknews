@@ -557,6 +557,16 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
     return aboveLight && belowLight;
   };
 
+  // Detect page-level masthead/date-bar divider in the top 7% of the page so crops never bleed into the page header
+  let pageHeaderBottom = 2;
+  const mastheadScanMaxY = Math.min(gH - 10, Math.round(gH * 0.075));
+  for (let y = mastheadScanMaxY; y >= 12; y--) {
+    if (rowDarkFrac(y, Math.round(gW * 0.08), Math.round(gW * 0.92), 175) >= 0.72) {
+      pageHeaderBottom = y + 3;
+      break;
+    }
+  }
+
   // 1. Check for an enclosing article box border around the anchor
   const scanY1 = Math.max(0, ay1 - 25);
   const scanY2 = Math.min(gH - 1, ay2 + 25);
@@ -581,7 +591,7 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
     const innerX1 = boxLeft + 12;
     const innerX2 = boxRight - 12;
     let boxTop = -1;
-    for (let y = ay1 - 4; y >= Math.max(2, ay1 - Math.round(gH * 0.55)); y--) {
+    for (let y = ay1 - 4; y >= Math.max(pageHeaderBottom, ay1 - Math.round(gH * 0.55)); y--) {
       if (isHorizontalRule(y, innerX1, innerX2) && rowDarkFrac(y, innerX1, innerX2, 175) >= 0.68) {
         // Skip interior photo bottom borders where the enclosing box borders continue upward
         // and dense photo pixels sit directly above y
@@ -625,31 +635,37 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
   const ruleX1 = Math.max(gx1 + 4, ax1 + 4);
   const ruleX2 = Math.min(gx2 - 4, ax2 - 4);
   if (ruleX2 - ruleX1 >= 40) {
-    // If a photo sits directly above gy1 without a dividing rule, expand upward to include the photo & headline
+    // Check if gy1 already sits cleanly at a horizontal dividing rule
     let hasRuleAtTop = false;
-    for (let y = Math.max(4, gy1 - 5); y <= Math.min(gH - 5, gy1 + 3); y++) {
+    for (let y = Math.max(pageHeaderBottom, gy1 - 5); y <= Math.min(gH - 5, gy1 + 3); y++) {
       if (isHorizontalRule(y, ruleX1, ruleX2)) {
         hasRuleAtTop = true;
         break;
       }
     }
-    if (!hasRuleAtTop && gy1 > 20) {
-      let photoRows = 0;
-      for (let py = Math.max(2, gy1 - 28); py <= gy1 - 6; py += 4) {
-        if (rowDarkFrac(py, ruleX1, ruleX2, 210) >= 0.25) photoRows++;
-      }
-      if (photoRows >= 4) {
-        const minTop = Math.max(2, gy1 - Math.round(gH * 0.24));
+    // If unboxed and no dividing rule separates gy1 from content directly above (photo, dateline, or headline),
+    // walk upward across the full article width until hitting a horizontal dividing rule or a clear story-separator whitespace band.
+    if (!hasRuleAtTop && gy1 > pageHeaderBottom + 10) {
+      const spanX1 = Math.max(2, gx1 + 4);
+      const spanX2 = Math.min(gW - 3, gx2 - 4);
+      const hasImmediateContentAbove = (() => {
+        for (let py = Math.max(pageHeaderBottom, gy1 - 24); py <= gy1 - 4; py += 3) {
+          if (rowDarkFrac(py, spanX1, spanX2, 210) >= 0.06) return true;
+        }
+        return false;
+      })();
+      if (hasImmediateContentAbove) {
+        const minTop = Math.max(pageHeaderBottom, gy1 - Math.round(gH * 0.24));
         let whiteRun = 0;
-        for (let y = gy1 - 6; y >= minTop; y--) {
-          if (isHorizontalRule(y, ruleX1, ruleX2)) {
+        for (let y = gy1 - 5; y >= minTop; y--) {
+          if (isHorizontalRule(y, spanX1, spanX2) || isHorizontalRule(y, ruleX1, ruleX2)) {
             gy1 = y + 3;
             break;
           }
-          if (rowDarkFrac(y, ruleX1, ruleX2, 210) < 0.04) {
+          if (rowDarkFrac(y, spanX1, spanX2, 210) < 0.035) {
             whiteRun++;
-            if (whiteRun >= 16) {
-              gy1 = y + 10;
+            if (whiteRun >= 20) {
+              gy1 = y + 12;
               break;
             }
           } else {
@@ -659,6 +675,7 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
         }
       }
     }
+    gy1 = Math.max(pageHeaderBottom, gy1);
 
     // Scan upward from anchor top to gy1: stop at nearest horizontal rule above the headline/story
     for (let y = ay1 - 4; y >= gy1; y--) {

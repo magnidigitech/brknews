@@ -47,19 +47,46 @@ async function getImageDimensions(absPath) {
   }
 }
 
+let activeTesseractCount = 0;
+const tesseractWaiters = [];
+
+async function withTesseractSlot(fn) {
+  if (activeTesseractCount >= 2) {
+    await new Promise((resolve) => tesseractWaiters.push(resolve));
+  }
+  activeTesseractCount++;
+  try {
+    return await fn();
+  } finally {
+    activeTesseractCount--;
+    const next = tesseractWaiters.shift();
+    if (next) next();
+  }
+}
+
 async function runTesseractTsv(absPath, psm = 3) {
   const env = { ...process.env, OMP_THREAD_LIMIT: '1' };
   if (TESSDATA_DIR) env.TESSDATA_PREFIX = TESSDATA_DIR;
-  const { stdout } = await execFileAsync(
-    'tesseract',
-    [absPath, 'stdout', '-l', 'tel+eng', '--psm', String(psm), 'tsv'],
-    {
-      env,
-      maxBuffer: 25 * 1024 * 1024,
-      timeout: 90000,
+  return withTesseractSlot(async () => {
+    let lastErr;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { stdout } = await execFileAsync(
+          'tesseract',
+          [absPath, 'stdout', '-l', 'tel+eng', '--psm', String(psm), 'tsv'],
+          {
+            env,
+            maxBuffer: 40 * 1024 * 1024,
+            timeout: 120000,
+          }
+        );
+        return parseTsv(stdout || '');
+      } catch (err) {
+        lastErr = err;
+      }
     }
-  );
-  return parseTsv(stdout || '');
+    throw lastErr;
+  });
 }
 
 function parseTsv(tsv) {
@@ -298,7 +325,9 @@ function clusterMatchedSegments(segments, matchedSegs, pageW, pageH) {
       cl.some((a) => {
         const dx = Math.max(0, Math.max(a.minX - seg.maxX, seg.minX - a.maxX));
         const dy = Math.max(0, Math.max(a.minY - seg.maxY, seg.minY - a.maxY));
-        return dx <= pageW * 0.35 && dy <= pageH * 0.16 && !hasStoryBoundaryBetween(segments, a, seg);
+        const sameCol = horizontalOverlapRatio(a, seg) >= 0.2 || dx <= pageW * 0.08;
+        const maxDy = sameCol ? pageH * 0.48 : pageH * 0.16;
+        return dx <= pageW * 0.35 && dy <= maxDy && !hasStoryBoundaryBetween(segments, a, seg);
       })
     );
     if (targetCluster) {
@@ -692,9 +721,9 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
   if (boxLeft !== -1 && boxRight !== -1 && boxRight - boxLeft >= 130) {
     const innerX1 = boxLeft + 12;
     const innerX2 = boxRight - 12;
-    const minBoxTop = hasBlockerAbove ? Math.max(pageHeaderBottom, Math.round(sy / scaleY) - 18) : pageHeaderBottom;
+    const minBoxTop = Math.max(pageHeaderBottom, ay1 - Math.round(gH * 0.55));
     let boxTop = -1;
-    for (let y = ay1 - 4; y >= Math.max(minBoxTop, ay1 - Math.round(gH * 0.55)); y--) {
+    for (let y = ay1 - 4; y >= minBoxTop; y--) {
       if (isHorizontalRule(y, innerX1, innerX2) && rowDarkFrac(y, innerX1, innerX2, 175) >= 0.68) {
         // Skip interior photo bottom borders where the enclosing box borders continue upward
         // and dense photo pixels sit directly above y
@@ -715,7 +744,7 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
     if (boxTop === -1 && hasBlockerAbove) {
       boxTop = Math.max(pageHeaderBottom, Math.round(sy / scaleY));
     }
-    const maxBoxBottom = hasBlockerBelow ? Math.min(gH - 3, Math.round((sy + sh) / scaleY) + 12) : Math.min(gH - 3, ay2 + Math.round(gH * 0.52));
+    const maxBoxBottom = Math.min(gH - 3, ay2 + Math.round(gH * 0.55));
     let boxBottom = -1;
     for (let y = ay2 + 4; y <= maxBoxBottom; y++) {
       if (isHorizontalRule(y, innerX1, innerX2) && rowDarkFrac(y, innerX1, innerX2, 175) >= 0.68) {
@@ -1111,6 +1140,7 @@ async function renderStoryCrop({
   pageLabel,
   pageId,
   pageUrl,
+  acceptedRects = null,
 }) {
   const scaleX = cropDims.width / ocrDims.width;
   const scaleY = cropDims.height / ocrDims.height;
@@ -1155,6 +1185,19 @@ async function renderStoryCrop({
   sw = refined.sw;
   sh = refined.sh;
   const finalKind = refined.boxDetected ? 'article' : box.kind;
+
+  if (Array.isArray(acceptedRects)) {
+    const areaNew = sw * sh;
+    const isDuplicate = acceptedRects.some((r) => {
+      const ix = Math.max(0, Math.min(sx + sw, r.sx + r.sw) - Math.max(sx, r.sx));
+      const iy = Math.max(0, Math.min(sy + sh, r.sy + r.sh) - Math.max(sy, r.sy));
+      const inter = ix * iy;
+      const minArea = Math.min(areaNew, r.sw * r.sh);
+      return minArea > 0 && inter / minArea >= 0.25;
+    });
+    if (isDuplicate) return null;
+    acceptedRects.push({ sx, sy, sw, sh });
+  }
 
   await execFileAsync(
     'ffmpeg',
@@ -1255,10 +1298,12 @@ export async function generateAllStoryClippings({
 
   const totalStories = firstBox.totalStories || 1;
   const results = [];
+  const acceptedRects = [];
   for (let sIdx = 0; sIdx < totalStories; sIdx++) {
     const box = sIdx === 0 ? firstBox : computeCropBox(words, hits, ocrDims.width, ocrDims.height, sIdx);
     if (!box || box.w < 80 || box.h < 40) continue;
-    const storySuffix = sIdx > 0 ? `_s${sIdx + 1}` : '';
+    const storyIdx = results.length;
+    const storySuffix = storyIdx > 0 ? `_s${storyIdx + 1}` : '';
     const fileName = `${safeEdition}_${pageId}${kwSuffix}${storySuffix}.jpg`;
     const relPath = `${pubSlug}/${issueDate}/${fileName}`;
     const outPath = path.join(outDir, fileName);
@@ -1276,8 +1321,10 @@ export async function generateAllStoryClippings({
       pageLabel,
       pageId,
       pageUrl,
+      acceptedRects,
     });
-    results.push({ ...clip, storyIndex: sIdx });
+    if (!clip) continue;
+    results.push({ ...clip, storyIndex: storyIdx });
   }
   return results.length ? results : [{ clippingPath: null, clippingKind: 'unavailable', clippingReason: 'Article boundary could not be cropped cleanly.', clippingHash: null }];
 }

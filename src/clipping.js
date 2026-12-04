@@ -322,15 +322,16 @@ function computeCropBox(words, hits, pageW, pageH) {
     }
   }
 
-  // Find headline directly above topSel (either same column or wide multi-column headline spanning over topSel)
+  // Find headline directly above topSel (either same column or wide multi-column headline spanning over topSel, including above an inline photo)
   let headlineSeg = topSel.isHeadlineCandidate ? topSel : null;
   if (!headlineSeg) {
+    const maxHeadGap = Math.min(620, pageH * 0.25);
     const headCandidates = segments
       .filter((c) => {
         if (selectedIds.has(c.segId)) return false;
         const gap = topSel.minY - c.maxY;
-        if (gap < -10 || gap > 340) return false;
-        const sameCol = horizontalOverlapRatio(topSel, c) >= 0.45 && gap <= 180;
+        if (gap < -10 || gap > maxHeadGap) return false;
+        const sameCol = horizontalOverlapRatio(topSel, c) >= 0.45 && (gap <= 180 || c.isHeadlineCandidate);
         const wideSpan = c.isHeadlineCandidate && c.minX <= topSel.minX + 60 && c.maxX >= topSel.minX + 60;
         return (sameCol || wideSpan) && (c.isHeadlineCandidate || (c.words.length <= 28 && gap <= 120));
       })
@@ -351,6 +352,35 @@ function computeCropBox(words, hits, pageW, pageH) {
       if (!blockerBetween) {
         headlineSeg = cand;
         selectedIds.add(cand.segId);
+      }
+    }
+  }
+  // If we only attached a short photo caption (not a headline), check above the photo for the true headline
+  if (headlineSeg && !headlineSeg.isHeadlineCandidate && headlineSeg.words.length <= 28) {
+    const maxPhotoHeadGap = Math.min(620, pageH * 0.25);
+    const upperHead = segments
+      .filter((c) => {
+        if (selectedIds.has(c.segId) || !c.isHeadlineCandidate) return false;
+        const gap = headlineSeg.minY - c.maxY;
+        if (gap < -10 || gap > maxPhotoHeadGap) return false;
+        const sameCol = horizontalOverlapRatio(headlineSeg, c) >= 0.35;
+        const wideSpan = c.minX <= headlineSeg.minX + 60 && c.maxX >= headlineSeg.minX + 60;
+        return sameCol || wideSpan;
+      })
+      .sort((a, b) => b.maxY - a.maxY)[0];
+    if (upperHead) {
+      const blockerBetween = segments.some(
+        (b) =>
+          !selectedIds.has(b.segId) &&
+          b.segId !== upperHead.segId &&
+          b.minY > upperHead.maxY &&
+          b.maxY < headlineSeg.minY &&
+          horizontalOverlapRatio(headlineSeg, b) >= 0.45 &&
+          b.words.length > 25
+      );
+      if (!blockerBetween) {
+        selectedIds.add(upperHead.segId);
+        headlineSeg = upperHead;
       }
     }
   }
@@ -548,8 +578,20 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
     const innerX1 = boxLeft + 12;
     const innerX2 = boxRight - 12;
     let boxTop = -1;
-    for (let y = ay1 - 4; y >= Math.max(2, ay1 - Math.round(gH * 0.52)); y--) {
+    for (let y = ay1 - 4; y >= Math.max(2, ay1 - Math.round(gH * 0.55)); y--) {
       if (isHorizontalRule(y, innerX1, innerX2) && rowDarkFrac(y, innerX1, innerX2, 175) >= 0.68) {
+        // Skip interior photo bottom borders where the enclosing box borders continue upward
+        // and dense photo pixels sit directly above y
+        const bordersContinue =
+          colDarkFrac(boxLeft, Math.max(2, y - 35), y - 4, 185) >= 0.55 &&
+          colDarkFrac(boxRight, Math.max(2, y - 35), y - 4, 185) >= 0.55;
+        let photoRowsAbove = 0;
+        for (let py = Math.max(2, y - 32); py <= y - 8; py += 4) {
+          if (rowDarkFrac(py, innerX1, innerX2, 210) >= 0.35) photoRowsAbove++;
+        }
+        if (bordersContinue && photoRowsAbove >= 4) {
+          continue;
+        }
         boxTop = y;
         break;
       }
@@ -580,6 +622,41 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
   const ruleX1 = Math.max(gx1 + 4, ax1 + 4);
   const ruleX2 = Math.min(gx2 - 4, ax2 - 4);
   if (ruleX2 - ruleX1 >= 40) {
+    // If a photo sits directly above gy1 without a dividing rule, expand upward to include the photo & headline
+    let hasRuleAtTop = false;
+    for (let y = Math.max(4, gy1 - 5); y <= Math.min(gH - 5, gy1 + 3); y++) {
+      if (isHorizontalRule(y, ruleX1, ruleX2)) {
+        hasRuleAtTop = true;
+        break;
+      }
+    }
+    if (!hasRuleAtTop && gy1 > 20) {
+      let photoRows = 0;
+      for (let py = Math.max(2, gy1 - 28); py <= gy1 - 6; py += 4) {
+        if (rowDarkFrac(py, ruleX1, ruleX2, 210) >= 0.25) photoRows++;
+      }
+      if (photoRows >= 4) {
+        const minTop = Math.max(2, gy1 - Math.round(gH * 0.24));
+        let whiteRun = 0;
+        for (let y = gy1 - 6; y >= minTop; y--) {
+          if (isHorizontalRule(y, ruleX1, ruleX2)) {
+            gy1 = y + 3;
+            break;
+          }
+          if (rowDarkFrac(y, ruleX1, ruleX2, 210) < 0.04) {
+            whiteRun++;
+            if (whiteRun >= 16) {
+              gy1 = y + 10;
+              break;
+            }
+          } else {
+            whiteRun = 0;
+          }
+          if (y === minTop) gy1 = minTop;
+        }
+      }
+    }
+
     // Scan upward from anchor top to gy1: stop at nearest horizontal rule above the headline/story
     for (let y = ay1 - 4; y >= gy1; y--) {
       if (isHorizontalRule(y, ruleX1, ruleX2)) {

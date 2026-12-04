@@ -19,6 +19,7 @@ import {
 import { matchMentions, matchRegions, matchExclusiveKeywords, normalizeText } from './matcher.js';
 import { runLayeredOcrOnImage, runWithOcrOptions, pdfToImages } from './ocr.js';
 import { generateMentionClipping } from './clipping.js';
+import { groupMentionsByStory } from './grouping.js';
 import { pushScanToRemote } from './sync.js';
 import { scanEenadu } from './adapters/eenadu.js';
 import { scanAndhraJyothy } from './adapters/andhrajyothy.js';
@@ -239,19 +240,22 @@ export async function runExclusiveAutomation(auto, issueDate) {
       issueDate,
       keywords: auto.keywords,
       mode: 'automation',
-      matches: matches.map((m) => ({
-        publisher: m.publisher,
-        edition: m.edition,
-        issue_date: issueDate,
-        page_label: m.pageLabel,
-        page_url: m.pageUrl,
-        matched_keyword: (m.matchedTerms || [])[0] || auto.keywords,
-        headline: m.headline,
-        excerpt: m.excerpt,
-        clipping_url: m.clipping_url,
-        clipping_download_url: m.clipping_download_url,
-        clipping_kind: m.clipping_kind,
-      })),
+      matches: groupMentionsByStory(
+        matches.map((m) => ({
+          publisher: m.publisher,
+          edition: m.edition,
+          issue_date: issueDate,
+          page_id: m.pageId,
+          page_label: m.pageLabel,
+          page_url: m.pageUrl,
+          matched_keyword: (m.matchedTerms || [])[0] || auto.keywords,
+          headline: m.headline,
+          excerpt: m.excerpt,
+          clipping_url: m.clipping_url,
+          clipping_download_url: m.clipping_download_url,
+          clipping_kind: m.clipping_kind,
+        }))
+      ),
     });
   }
   return { automation: updated, scannedPagesCount: pages.length, matches, newMatches };
@@ -545,7 +549,7 @@ export async function runScan(
         issueDate,
         keywords: exclusiveKeywords,
         mode: 'live',
-        matches: exclusiveMatches,
+        matches: groupMentionsByStory(exclusiveMatches),
       });
     }
     if (!exclusiveKeywords && !wasAborted) {

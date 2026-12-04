@@ -466,7 +466,10 @@ app.get('/api/dashboard', (req, res) => {
     todayMentions,
     needsReview,
     history,
-    exclusiveHistory: listExclusiveScanRuns(30),
+    exclusiveHistory: listExclusiveScanRuns(30).map((run) => ({
+      ...run,
+      matches: groupMentionsByStory(run.matches || []),
+    })),
     scanStatus,
     recentScans,
     emptyState,
@@ -1009,15 +1012,16 @@ app.post('/api/exclusive-search', async (req, res) => {
       clipping_kind: clip.clippingKind,
     };
   });
-  if (results.length > 0) {
+  const groupedResults = groupMentionsByStory(results);
+  if (groupedResults.length > 0) {
     saveExclusiveScanRun({
       issueDate: date,
       keywords,
       mode: 'cached',
-      matches: results,
+      matches: groupedResults,
     });
   }
-  return res.json({ date, keywords, totalPagesSearched: pages.length, results });
+  return res.json({ date, keywords, totalPagesSearched: pages.length, results: groupedResults });
 });
 
 app.post('/api/sync/import', async (req, res) => {

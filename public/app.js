@@ -1372,9 +1372,14 @@ function renderExclusiveResultCards(results, keywords) {
             <p class="mention-excerpt">${hl(r.excerpt)}</p>
           </div>
           <div class="source-links-list">
-            <div class="source-link-row">
-              <a class="source-link-primary" href="${esc(r.page_url || r.pageUrl || '#')}" target="_blank" rel="noopener noreferrer">${esc(formatSourceLinkLabel(r))} · Open original page ${EXT_ICON}</a>
-            </div>
+            ${(r.sources?.length ? r.sources : [r])
+              .map(
+                (s) => `
+              <div class="source-link-row">
+                <a class="source-link-primary" href="${esc(s.page_url || s.pageUrl || '#')}" target="_blank" rel="noopener noreferrer">${esc(formatSourceLinkLabel(s))} · Open original page ${EXT_ICON}</a>
+              </div>`
+              )
+              .join('')}
           </div>
         </article>
       `;

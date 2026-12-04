@@ -268,6 +268,16 @@ function hasStoryBoundaryBetween(segments, segA, segB) {
   if (!topSeg.isHeadlineCandidate && (botSeg.isHeadlineCandidate || botSeg.isDatelineStart) && botSeg.minY > topSeg.maxY - 10) {
     return true;
   }
+  // If two segments are side-by-side in non-overlapping columns, check if segB has its own independent headline/dateline above it
+  if (horizontalOverlapRatio(segA, segB) === 0) {
+    const ownLeadForA = segments.some(
+      (m) => (m.isHeadlineCandidate || m.isDatelineStart) && m.maxY <= segA.minY + 15 && m.minY >= segA.minY - 450 && horizontalOverlapRatio(segA, m) >= 0.4 && horizontalOverlapRatio(segB, m) === 0
+    );
+    const ownLeadForB = segments.some(
+      (m) => (m.isHeadlineCandidate || m.isDatelineStart) && m.maxY <= segB.minY + 15 && m.minY >= segB.minY - 450 && horizontalOverlapRatio(segB, m) >= 0.4 && horizontalOverlapRatio(segA, m) === 0
+    );
+    if (ownLeadForA && ownLeadForB) return true;
+  }
   // If any headline or dateline sits vertically between topSeg and botSeg in the same horizontal region, they are separate stories
   return segments.some(
     (m) =>
@@ -316,6 +326,39 @@ function computeCropBox(words, hits, pageW, pageH, storyIndex = 0) {
   const anchor = [...cluster].sort((a, b) => b.words.length - a.words.length)[0];
 
   const selectedIds = new Set(cluster.map((s) => s.segId));
+
+  // Step 0: If the matched cluster only contains headline(s), attach the body/dateline segments directly underneath its span
+  const hasBodyInCluster = cluster.some((s) => !s.isHeadlineCandidate);
+  if (!hasBodyInCluster) {
+    const headMinX = Math.min(...cluster.map((s) => s.minX));
+    const headMaxX = Math.max(...cluster.map((s) => s.maxX));
+    const headMaxY = Math.max(...cluster.map((s) => s.maxY));
+    const maxLeadGap = Math.min(550, pageH * 0.3);
+    const underHead = segments
+      .filter(
+        (c) =>
+          !selectedIds.has(c.segId) &&
+          !c.isHeadlineCandidate &&
+          c.minY >= headMaxY - 10 &&
+          c.minY <= headMaxY + maxLeadGap &&
+          c.minX >= headMinX - 45 &&
+          c.maxX <= headMaxX + 45
+      )
+      .sort((a, b) => a.minY - b.minY);
+    for (const c of underHead) {
+      // Stop before an unrelated story's dateline if we already attached a dateline/body in that column
+      const colAlreadyHasDateline = segments.some(
+        (s) =>
+          selectedIds.has(s.segId) &&
+          !s.isHeadlineCandidate &&
+          s.isDatelineStart &&
+          horizontalOverlapRatio(s, c) >= 0.45 &&
+          s.maxY < c.minY
+      );
+      if (c.isDatelineStart && colAlreadyHasDateline) continue;
+      selectedIds.add(c.segId);
+    }
+  }
 
   // Step 1: Conservative downward continuation (same column, similar body font, never cross into a new headline or dateline)
   let added = true;

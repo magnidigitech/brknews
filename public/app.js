@@ -373,7 +373,7 @@ function renderProgressPanel(scanInfo) {
     return;
   }
   const p = scanInfo.progress;
-  const isRunning = scanInfo.status === 'running' || p.phase === 'discovering' || p.phase === 'scanning';
+  const isRunning = scanInfo.status === 'running';
   const startedAt = p.startedAt || scanInfo.started_at || scanInfo.startedAt;
   const finishedAt = isRunning ? null : (p.finishedAt || scanInfo.finished_at || p.updatedAt);
 

@@ -383,10 +383,11 @@ function computeCropBox(words, hits, pageW, pageH, storyIndex = 0) {
   }
 
   // Step 2: Look upward from the topmost selected segment to attach its dateline & headline (and STOP above the headline)
+  const hasHeadlineInCluster = cluster.some((s) => s.isHeadlineCandidate);
   let topSel = segments.filter((s) => selectedIds.has(s.segId)).reduce((a, b) => (b.minY < a.minY ? b : a));
 
   // Include immediate dateline/lead-in paragraph right above if topSel isn't already a dateline/headline
-  if (!topSel.isDatelineStart && !topSel.isHeadlineCandidate) {
+  if (!hasHeadlineInCluster && !topSel.isDatelineStart && !topSel.isHeadlineCandidate) {
     const leadAbove = segments
       .filter((c) => {
         if (selectedIds.has(c.segId) || c.isHeadlineCandidate) return false;
@@ -401,7 +402,7 @@ function computeCropBox(words, hits, pageW, pageH, storyIndex = 0) {
   }
 
   // Find headline directly above topSel (either same column or wide multi-column headline spanning over topSel, including above an inline photo)
-  let headlineSeg = topSel.isHeadlineCandidate ? topSel : null;
+  let headlineSeg = hasHeadlineInCluster ? cluster.find((s) => s.isHeadlineCandidate) : (topSel.isHeadlineCandidate ? topSel : null);
   if (!headlineSeg) {
     const maxHeadGap = Math.min(620, pageH * 0.25);
     const headCandidates = segments
@@ -411,7 +412,7 @@ function computeCropBox(words, hits, pageW, pageH, storyIndex = 0) {
         if (gap < -10 || gap > maxHeadGap) return false;
         const sameCol = horizontalOverlapRatio(topSel, c) >= 0.45 && (gap <= 180 || c.isHeadlineCandidate);
         const wideSpan = c.isHeadlineCandidate && c.minX <= topSel.minX + 60 && c.maxX >= topSel.minX + 60;
-        return (sameCol || wideSpan) && (c.isHeadlineCandidate || (c.words.length <= 28 && gap <= 120));
+        return (sameCol || wideSpan) && (c.isHeadlineCandidate || (c.words.length <= 16 && gap <= 70));
       })
       .sort((a, b) => b.maxY - a.maxY);
 
@@ -547,7 +548,7 @@ function computeCropBox(words, hits, pageW, pageH, storyIndex = 0) {
   );
 
   const padX = 18;
-  const padY = 12;
+  const padY = 22;
   const clampedMinY = blockersAbove.length
     ? Math.max(minY - padY, Math.max(...blockersAbove.map((s) => s.maxY)) + 5)
     : minY - padY;
@@ -755,8 +756,8 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
           }
           if (rowDarkFrac(y, spanX1, spanX2, 210) < 0.035) {
             whiteRun++;
-            if (whiteRun >= 20) {
-              gy1 = y + 12;
+            if (whiteRun >= 12) {
+              gy1 = y + 6;
               break;
             }
           } else {
@@ -767,6 +768,29 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
       }
     }
     gy1 = Math.max(pageHeaderBottom, gy1);
+
+    // If a solid colored/dark headline banner sits above the body text and a white gap sits above the banner,
+    // clamp gy1 right above the banner so unrelated text from the story above is never included.
+    const spanX1 = Math.max(2, gx1 + 4);
+    const spanX2 = Math.min(gW - 3, gx2 - 4);
+    for (let y = Math.min(ay1, gy1 + 140); y >= gy1 + 25; y--) {
+      if (rowDarkFrac(y, spanX1, spanX2, 165) >= 0.65) {
+        let bannerTop = y;
+        while (bannerTop > gy1 && rowDarkFrac(bannerTop - 1, spanX1, spanX2, 165) >= 0.55) {
+          bannerTop--;
+        }
+        if (y - bannerTop >= 20) {
+          let whiteAbove = 0;
+          for (let wy = bannerTop - 1; wy >= Math.max(pageHeaderBottom, bannerTop - 14); wy--) {
+            if (rowDarkFrac(wy, spanX1, spanX2, 210) < 0.06) whiteAbove++;
+          }
+          if (whiteAbove >= 6) {
+            gy1 = Math.max(gy1, bannerTop - 4);
+          }
+          break;
+        }
+      }
+    }
 
     // Scan upward from anchor top to gy1: stop at nearest horizontal rule above the headline/story
     for (let y = ay1 - 4; y >= gy1; y--) {
@@ -781,6 +805,9 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
         gy2 = Math.min(gy2, y - 3);
         break;
       }
+    }
+    if (!hasBlockerBelow) {
+      gy2 = Math.min(gH - 1, gy2 + 4);
     }
   }
 

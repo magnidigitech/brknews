@@ -563,6 +563,16 @@ function computeCropBox(words, hits, pageW, pageH, storyIndex = 0) {
 
   const storyHeadline = headlineSeg?.words?.map((w) => w.text).join(' ').trim() || null;
 
+  const clusterHits = hits.filter((h) => cluster.some((s) => s.segId === h.word._segId));
+  const hitBox = clusterHits.length
+    ? {
+        minX: Math.min(...clusterHits.map((h) => h.word.left)),
+        minY: Math.min(...clusterHits.map((h) => h.word.top)),
+        maxX: Math.max(...clusterHits.map((h) => h.word.left + h.word.width)),
+        maxY: Math.max(...clusterHits.map((h) => h.word.top + h.word.height)),
+      }
+    : null;
+
   return {
     x,
     y,
@@ -571,9 +581,10 @@ function computeCropBox(words, hits, pageW, pageH, storyIndex = 0) {
     kind: 'article',
     headline: storyHeadline,
     totalStories: clusters.length,
-    hasBlockerAbove: blockersAbove.length > 0 || storyIndex > 0,
-    hasBlockerBelow: blockersBelow.length > 0 || storyIndex < clusters.length - 1,
+    hasBlockerAbove: blockersAbove.length > 0,
+    hasBlockerBelow: blockersBelow.length > 0,
     anchor: { minX: anchor.minX, minY: anchor.minY, maxX: anchor.maxX, maxY: anchor.maxY },
+    hitAnchor: hitBox,
   };
 }
 
@@ -602,7 +613,7 @@ async function loadGrayscaleMap(imagePath, cropW, cropH) {
  * 1. Detect an enclosing rectangular article border box (e.g. Eenadu boxed stories).
  * 2. Clamp top/bottom boundaries at horizontal dividing rules so adjacent stories are excluded.
  */
-async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, sy, sw, sh, anchor, hasBlockerAbove = false, hasBlockerBelow = false }) {
+async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, sy, sw, sh, anchor, hitAnchor = null, hasBlockerAbove = false, hasBlockerBelow = false }) {
   const gray = await loadGrayscaleMap(cropSourcePath, cropW, cropH);
   if (!gray || !anchor) return { sx, sy, sw, sh };
 
@@ -639,6 +650,13 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
     const aboveLight = rowDarkFrac(y - 3, xStart, xEnd, 195) < 0.32;
     const belowLight = rowDarkFrac(y + 3, xStart, xEnd, 195) < 0.32;
     return aboveLight && belowLight;
+  };
+
+  const isVerticalRule = (x, yStart, yEnd) => {
+    if (x < 4 || x >= gW - 4 || yEnd - yStart < 40) return false;
+    const f = colDarkFrac(x, yStart, yEnd, 175);
+    if (f < 0.65) return false;
+    return colDarkFrac(x - 3, yStart, yEnd, 200) < 0.35 && colDarkFrac(x + 3, yStart, yEnd, 200) < 0.35;
   };
 
   // Detect page-level masthead/date-bar divider in the top 7% of the page so crops never bleed into the page header
@@ -718,11 +736,31 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
     }
   }
 
-  // 2. Unboxed article: clamp top & bottom at horizontal dividing rules
+  // 2. Unboxed article: clamp left/right at vertical column dividers and top/bottom at horizontal dividing rules
   let gx1 = Math.max(0, Math.round(sx / scaleX));
   let gy1 = Math.max(0, Math.round(sy / scaleY));
   let gx2 = Math.min(gW - 1, Math.round((sx + sw) / scaleX));
   let gy2 = Math.min(gH - 1, Math.round((sy + sh) / scaleY));
+
+  // Never cross a vertical story/column dividing line outside the matched keyword hit
+  const hx1 = hitAnchor ? Math.max(gx1, Math.min(gW - 1, Math.round(hitAnchor.minX / scaleX))) : ax1;
+  const hx2 = hitAnchor ? Math.min(gx2, Math.max(hx1 + 1, Math.round(hitAnchor.maxX / scaleX))) : ax2;
+  const vRuleY1 = Math.max(pageHeaderBottom, gy1 + 12);
+  const vRuleY2 = Math.min(gH - 4, gy2 - 12);
+  if (vRuleY2 - vRuleY1 >= 40) {
+    for (let x = hx1 - 4; x >= gx1 + 4; x--) {
+      if (isVerticalRule(x, vRuleY1, vRuleY2)) {
+        gx1 = Math.max(gx1, x + 3);
+        break;
+      }
+    }
+    for (let x = hx2 + 4; x <= gx2 - 4; x++) {
+      if (isVerticalRule(x, vRuleY1, vRuleY2)) {
+        gx2 = Math.min(gx2, x - 3);
+        break;
+      }
+    }
+  }
 
   const ruleX1 = Math.max(gx1 + 4, ax1 + 4);
   const ruleX2 = Math.min(gx2 - 4, ax2 - 4);
@@ -1090,6 +1128,15 @@ async function renderStoryCrop({
     }
     : null;
 
+  const scaledHitAnchor = box.hitAnchor
+    ? {
+      minX: box.hitAnchor.minX * scaleX,
+      minY: box.hitAnchor.minY * scaleY,
+      maxX: box.hitAnchor.maxX * scaleX,
+      maxY: box.hitAnchor.maxY * scaleY,
+    }
+    : null;
+
   const refined = await refineCropWithPixelAnalysis({
     cropSourcePath,
     cropW: cropDims.width,
@@ -1099,6 +1146,7 @@ async function renderStoryCrop({
     sw,
     sh,
     anchor: scaledAnchor,
+    hitAnchor: scaledHitAnchor,
     hasBlockerAbove: Boolean(box.hasBlockerAbove),
     hasBlockerBelow: Boolean(box.hasBlockerBelow),
   });

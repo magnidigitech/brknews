@@ -1024,14 +1024,7 @@ async function brandClippingImage({ outPath, cropWidth, pubSlug, publisher, edit
     const editionDisplay = String(edition || 'Main').replace(/_/g, ' ').trim();
     const pageNumMatch = String(pageLabel || pageId || '').match(/(\d+)/);
     const pageNum = pageNumMatch ? pageNumMatch[1] : String(pageLabel || pageId || '');
-    let sourceDomain = publisher || '';
-    if (pageUrl) {
-      try {
-        sourceDomain = new URL(pageUrl).origin;
-      } catch {
-        sourceDomain = pageUrl;
-      }
-    }
+    const sourceUrl = pageUrl || publisher || '';
 
     const targetW = Math.max(540, Math.min(1100, Number(cropWidth) || 720));
     const headerHtml = logoUri
@@ -1044,6 +1037,7 @@ async function brandClippingImage({ outPath, cropWidth, pubSlug, publisher, edit
       .card {
         background: #ffffff;
         padding: 14px 16px 14px;
+        max-width: ${targetW + 32}px;
         display: inline-flex;
         flex-direction: column;
         align-items: center;
@@ -1080,6 +1074,8 @@ async function brandClippingImage({ outPath, cropWidth, pubSlug, publisher, edit
         line-height: 1.45;
         color: #0f172a;
         font-weight: 500;
+        overflow-wrap: anywhere;
+        word-break: break-word;
       }
     </style></head><body>
       <div class="card" id="clip-card">
@@ -1087,7 +1083,7 @@ async function brandClippingImage({ outPath, cropWidth, pubSlug, publisher, edit
         <img class="clip-img" src="${cropUri}">
         <div class="footer">
           <div>${escHtml(dateDisplay)} | ${escHtml(editionDisplay)} | Page : ${escHtml(pageNum)}</div>
-          <div>Source : ${escHtml(sourceDomain)}</div>
+          <div>Source : ${escHtml(sourceUrl)}</div>
         </div>
       </div>
     </body></html>`;

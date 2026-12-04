@@ -497,14 +497,19 @@ function computeCropBox(words, hits, pageW, pageH, storyIndex = 0) {
 
   // Step 3: If we have a wide headline (spanning multiple columns), include body/caption segments under its span
   if (headlineSeg && headlineSeg.width > topSel.width * 1.3) {
-    const bodyMaxY = Math.max(...segments.filter((s) => selectedIds.has(s.segId)).map((s) => s.maxY));
-    for (const cand of segments) {
-      if (selectedIds.has(cand.segId)) continue;
-      if (cand.isHeadlineCandidate) continue;
-      if (cand.minY >= headlineSeg.maxY - 10 && cand.maxY <= bodyMaxY + 40) {
-        const insideHeadSpan = cand.minX >= headlineSeg.minX - 28 && cand.maxX <= headlineSeg.maxX + 28;
-        if (insideHeadSpan && !cand.isDatelineStart) {
-          selectedIds.add(cand.segId);
+    let addedWide = true;
+    while (addedWide) {
+      addedWide = false;
+      const bodyMaxY = Math.max(...segments.filter((s) => selectedIds.has(s.segId)).map((s) => s.maxY));
+      for (const cand of segments) {
+        if (selectedIds.has(cand.segId)) continue;
+        if (cand.isHeadlineCandidate || cand.isDatelineStart) continue;
+        if (cand.minY >= headlineSeg.maxY - 10 && cand.minY <= bodyMaxY + Math.max(140, medianLineHeight * 3.2)) {
+          const insideHeadSpan = cand.minX >= headlineSeg.minX - 28 && cand.maxX <= headlineSeg.maxX + 28;
+          if (insideHeadSpan) {
+            selectedIds.add(cand.segId);
+            addedWide = true;
+          }
         }
       }
     }
@@ -698,11 +703,14 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
     }
   }
 
-  // 1. Check for an enclosing article box border around the anchor
+  // 1. Check for an enclosing article box border around the story bounds (never cross into neighboring stories)
+  const cropGx1 = Math.max(0, Math.round(sx / scaleX));
+  const cropGx2 = Math.min(gW - 1, Math.round((sx + sw) / scaleX));
   const scanY1 = Math.max(0, ay1 - 25);
   const scanY2 = Math.min(gH - 1, ay2 + 25);
+  const minBoxLeft = Math.max(2, Math.min(ax1, cropGx1) - Math.round(gW * 0.06));
   let boxLeft = -1;
-  for (let x = ax1 - 4; x >= Math.max(2, ax1 - Math.round(gW * 0.45)); x--) {
+  for (let x = Math.min(ax1, cropGx1 + 12) - 4; x >= minBoxLeft; x--) {
     if (colDarkFrac(x, scanY1, scanY2, 175) >= 0.72 && colDarkFrac(x - 3, scanY1, scanY2, 200) < 0.35) {
       boxLeft = x;
       break;
@@ -710,7 +718,9 @@ async function refineCropWithPixelAnalysis({ cropSourcePath, cropW, cropH, sx, s
   }
   let boxRight = -1;
   if (boxLeft !== -1) {
-    for (let x = ax2 + 4; x <= Math.min(gW - 3, boxLeft + Math.round(gW * 0.88)); x++) {
+    const rightStart = Math.max(ax2 + 4, cropGx2 - 20);
+    const maxBoxRight = Math.min(gW - 3, cropGx2 + Math.round(gW * 0.08));
+    for (let x = rightStart; x <= maxBoxRight; x++) {
       if (colDarkFrac(x, scanY1, scanY2, 175) >= 0.72 && colDarkFrac(x + 3, scanY1, scanY2, 200) < 0.35) {
         boxRight = x;
         break;

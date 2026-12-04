@@ -298,6 +298,8 @@ export async function runScan(
   if (targetPubs.length === 0 && !publicationId) {
     targetPubs = [];
   }
+  // Scan Sakshi last so slower Playwright/timeout issues don't delay fast newspapers
+  targetPubs.sort((a, b) => (a.adapter_key === 'sakshi' ? 1 : 0) - (b.adapter_key === 'sakshi' ? 1 : 0));
 
   const scanId = providedScanId || crypto.randomUUID();
   const startedAt = new Date().toISOString();

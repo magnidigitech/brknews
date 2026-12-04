@@ -49,6 +49,7 @@ export const SUPPORTED_CATALOG = {
     requiresAuth: false,
     editions: [
       { editionId: '8', editionName: 'Andhra Pradesh', editionSlug: 'andhra-pradesh', sourceUrl: 'https://www.suryaepaper.com/category/8/andhra-pradesh' },
+      { editionId: '14', editionName: 'Guntur', editionSlug: 'guntur', sourceUrl: 'https://www.suryaepaper.com/category/14/guntur' },
     ],
   },
   vaartha: {
@@ -57,6 +58,7 @@ export const SUPPORTED_CATALOG = {
     requiresAuth: false,
     editions: [
       { editionId: '15', editionName: 'Guntur Main', editionSlug: 'guntur-main', sourceUrl: 'https://epaper.vaartha.com/category/15/guntur-main' },
+      { editionId: '63', editionName: 'Guntur Tab', editionSlug: 'guntur-main-tab', sourceUrl: 'https://epaper.vaartha.com/category/63/guntur-main-tab' },
     ],
   },
   prajasakti: {
@@ -199,23 +201,25 @@ export function parseEditionUrl(rawUrl) {
     };
   }
   if (host.includes('suryaepaper.com')) {
+    const isGuntur = /\/guntur(\/|$)|\/category\/14\//i.test(rawUrl);
     return {
       publisher: 'Surya',
       adapterKey: 'surya',
-      editionId: '8',
-      editionSlug: 'andhra-pradesh',
-      editionName: 'Andhra Pradesh',
+      editionId: isGuntur ? '14' : '8',
+      editionSlug: isGuntur ? 'guntur' : 'andhra-pradesh',
+      editionName: isGuntur ? 'Guntur' : 'Andhra Pradesh',
       sourceUrl: rawUrl,
       requiresAuth: false,
     };
   }
   if (host.includes('vaartha.com')) {
+    const isTab = /guntur-main-tab|\/category\/63\//i.test(rawUrl);
     return {
       publisher: 'Vaartha',
       adapterKey: 'vaartha',
-      editionId: '15',
-      editionSlug: 'guntur-main',
-      editionName: 'Guntur Main',
+      editionId: isTab ? '63' : '15',
+      editionSlug: isTab ? 'guntur-main-tab' : 'guntur-main',
+      editionName: isTab ? 'Guntur Tab' : 'Guntur Main',
       sourceUrl: rawUrl,
       requiresAuth: false,
     };
